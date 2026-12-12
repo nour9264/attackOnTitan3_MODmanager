@@ -1,0 +1,304 @@
+<Window x:Class="AOT3ModManager.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AOT3 Mod Manager" Height="820" Width="1180" MinHeight="560" MinWidth="900"
+        WindowStartupLocation="CenterScreen"
+        Icon="Assets/app.ico"
+        Background="{DynamicResource WindowBg}" Foreground="{DynamicResource Text}"
+        FontFamily="{StaticResource UiFont}" FontSize="13"
+        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop"
+        Loaded="Window_Loaded" Closing="Window_Closing" SourceInitialized="Window_SourceInitialized">
+    <Grid>
+        <!-- Backdrop: Eren in the Paths, dimmed by the theme's overlay so text stays readable -->
+        <Image Source="Assets/background.jpg" Stretch="UniformToFill" HorizontalAlignment="Right" VerticalAlignment="Center"
+               RenderOptions.BitmapScalingMode="HighQuality" />
+        <Rectangle Fill="{DynamicResource BackdropOverlay}" />
+
+        <DockPanel>
+            <!-- Header -->
+            <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBg}" Padding="22,12" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Ellipse Width="84" Height="84" Stroke="{DynamicResource Accent}" StrokeThickness="2">
+                        <Ellipse.Fill>
+                            <ImageBrush ImageSource="Assets/logo.png" Stretch="UniformToFill" />
+                        </Ellipse.Fill>
+                        <Ellipse.Effect>
+                            <DropShadowEffect Color="#36C5C8" BlurRadius="18" ShadowDepth="0" Opacity="0.55" />
+                        </Ellipse.Effect>
+                    </Ellipse>
+                    <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="AOT3 MOD MANAGER" FontSize="26" FontWeight="Bold" />
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <TextBlock x:Name="SubtitleText" Text="Attack on Titan 3 · A.O.T. 3" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" />
+                            <!-- Mod Loader lamp: green active, amber installed but not in the game, grey not installed. Click = next step. -->
+                            <Border x:Name="ModLoaderPill" Margin="14,0,0,0" Padding="9,3" CornerRadius="10" Cursor="Hand"
+                                    Background="{DynamicResource ButtonBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                                    MouseLeftButtonUp="ModLoaderPill_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="ModLoaderDot" Width="9" Height="9" Fill="Gray" VerticalAlignment="Center">
+                                        <Ellipse.Effect>
+                                            <DropShadowEffect x:Name="ModLoaderGlow" Color="Gray" BlurRadius="8" ShadowDepth="0" Opacity="0.9" />
+                                        </Ellipse.Effect>
+                                    </Ellipse>
+                                    <TextBlock x:Name="ModLoaderText" Text="Mod Loader" FontSize="11.5" FontWeight="SemiBold" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                    <Grid Grid.Column="3" VerticalAlignment="Center" Width="460">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="GamePathBox" IsReadOnly="True" VerticalContentAlignment="Center" ToolTip="Game folder (the one with AOT3.exe)" />
+                        <Button Grid.Column="1" Content="Browse..." Click="BrowseGame_Click" Margin="8,0,0,0" />
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <Grid Margin="22,14,22,16">
+                <TabControl x:Name="Tabs">
+                    <!-- ============================== MODS ============================== -->
+                    <TabItem Header="Mods">
+                        <DockPanel>
+                            <!-- Status -->
+                            <!-- First start: what the Mod Loader is for, with a one-click install -->
+                            <Border x:Name="WelcomeCard" DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,14"
+                                    BorderBrush="{DynamicResource Accent}" Visibility="Collapsed">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                        <Button Content="Not now" Click="WelcomeNotNow_Click" Margin="0,0,8,0" />
+                                        <Button Content="Get it on Nexus" Click="GetModLoader_Click" Margin="0,0,8,0" />
+                                        <Button Content="Install Mod Loader..." Click="InstallModLoader_Click" Style="{StaticResource PrimaryButton}" Margin="0" />
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Run several mods together with the Mod Loader" FontSize="15" FontWeight="Bold" />
+                                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,4,0,0" FontSize="12"
+                                                   Text="Many mods (Titan Shift, Stutter Reduction, Combat Uniform...) each bring a dinput8.dll, and the game loads only one. The free AOT3 Mod Loader (Nexus mod #13) fixes that: once installed it is built into the manager, goes into the game with your mods, and they all run together. Download it from its Nexus page; the manager installs it from your Downloads folder." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <Border x:Name="StatusBorder" DockPanel.Dock="Top" Padding="14,9" Margin="0,0,0,12" CornerRadius="8"
+                                    Background="{DynamicResource StatusNeutral}">
+                                <DockPanel>
+                                    <Button x:Name="StatusActionButton" DockPanel.Dock="Right" Visibility="Collapsed" Margin="12,0,0,0"
+                                            VerticalAlignment="Center" Style="{StaticResource PrimaryButton}" Click="InstallModLoader_Click" />
+                                    <TextBlock x:Name="StatusText" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Log -->
+                            <Border DockPanel.Dock="Bottom" x:Name="LogPanel" Margin="0,10,0,0" CornerRadius="8" Background="{DynamicResource LogBg}"
+                                    BorderBrush="{DynamicResource Line}" BorderThickness="1" Height="110">
+                                <TextBox x:Name="LogBox" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                                         FontFamily="{StaticResource MonoFont}" FontSize="11.5" TextWrapping="NoWrap" Padding="10,8"
+                                         Foreground="{DynamicResource TextMuted}"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                            </Border>
+
+                            <!-- Main actions -->
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False">
+                                <StackPanel x:Name="BottomBar" Orientation="Horizontal" DockPanel.Dock="Left">
+                                    <Button Content="Apply" Click="Apply_Click" Style="{StaticResource PrimaryButton}" Padding="26,8" Margin="0,0,8,0" />
+                                    <Button Content="Apply &amp; Launch" Click="ApplyLaunch_Click" Style="{StaticResource PrimaryButton}" Padding="18,8" Margin="0,0,16,0" />
+                                    <Button Content="Restore Vanilla" Click="Restore_Click" Margin="0,0,8,0" />
+                                    <Button Content="Verify Vanilla" Click="Verify_Click" Margin="0,0,8,0" />
+                                    <Button x:Name="FullVerifyButton" Content="Full Verify" Click="FullVerify_Click" Margin="0,0,8,0" />
+                                    <Button x:Name="SteamVerifyButton" Content="Verify with Steam" Click="SteamVerify_Click" Margin="0,0,8,0" Visibility="Collapsed"
+                                            ToolTip="Steam's own 'Verify integrity of game files' (also checks the game exe)." />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ProgressText" Margin="0,0,10,0" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}" />
+                                    <ProgressBar x:Name="BusyBar" Width="180" Visibility="Collapsed" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- Mods list + side panel -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="250" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Style="{StaticResource Card}" Padding="0">
+                                    <DockPanel>
+                                        <Grid DockPanel.Dock="Top" Margin="12,12,12,4">
+                                            <TextBox x:Name="FilterBox" TextChanged="FilterBox_TextChanged" />
+                                            <TextBlock Text="Filter mods..." Foreground="{DynamicResource TextMuted}" Margin="11,0,0,0" VerticalAlignment="Center"
+                                                       IsHitTestVisible="False" x:Name="FilterHint" />
+                                        </Grid>
+                                        <DataGrid x:Name="ModsGrid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                                  CanUserSortColumns="False" CanUserReorderColumns="False" CanUserResizeRows="False"
+                                                  SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                                  SelectionChanged="ModsGrid_SelectionChanged" Margin="4,0,4,4">
+                                            <DataGrid.Columns>
+                                                <DataGridTemplateColumn Header="ON" Width="48">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                      HorizontalAlignment="Center" VerticalAlignment="Center" Click="ModCheck_Click" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                                <DataGridTemplateColumn Header="#" Width="36">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Priority}" Foreground="{DynamicResource TextMuted}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                                <DataGridTemplateColumn Header="TYPE" Width="92">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Border Background="{Binding TagBrush}" CornerRadius="4" Padding="7,2" HorizontalAlignment="Left">
+                                                                <TextBlock Text="{Binding Tag}" Foreground="White" FontSize="10.5" FontWeight="Bold" />
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                                <DataGridTemplateColumn Header="MOD" Width="2*">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}">
+                                                                <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="{Binding ByAuthor, Mode=OneWay}" Foreground="{DynamicResource TextMuted}" FontSize="12" />
+                                                            </TextBlock>
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                                <DataGridTemplateColumn Header="VERSION" Width="72">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Version}" Foreground="{DynamicResource TextMuted}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                                <DataGridTemplateColumn Header="NOTES" Width="3*">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Status}" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </DockPanel>
+                                </Border>
+
+                                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Margin="12,0,0,0">
+                                    <StackPanel x:Name="SidePanel">
+                                        <Button Content="+  Install Mod..." Click="Install_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,0,10" />
+                                        <Button x:Name="UpdateButton" Content="⬆  Update" Click="Update_Click" IsEnabled="False"
+                                                ToolTip="Opens the mod's Files page on Nexus. Download the new file there and drop it here: it replaces the old version." />
+                                        <Button x:Name="VariantButton" Content="Choose Variant..." Click="Variant_Click" IsEnabled="False" />
+                                        <UniformGrid Columns="2" Margin="0,0,0,0">
+                                            <Button Content="▲  Up" Click="Up_Click" Margin="0,0,3,6" />
+                                            <Button Content="▼  Down" Click="Down_Click" Margin="3,0,0,6" />
+                                        </UniformGrid>
+                                        <UniformGrid Columns="2">
+                                            <Button x:Name="EditButton" Content="Edit Info..." Click="EditInfo_Click" IsEnabled="False" Margin="0,0,3,6" />
+                                            <Button x:Name="NexusButton" Content="Nexus Page" Click="OpenNexus_Click" IsEnabled="False" Margin="3,0,0,6" />
+                                        </UniformGrid>
+                                        <UniformGrid Columns="2">
+                                            <Button Content="Mod Folder" Click="OpenModFolder_Click" Margin="0,0,3,6" ToolTip="Opens the selected mod's folder" />
+                                            <Button Content="All Mods" Click="OpenModsFolder_Click" Margin="3,0,0,6" ToolTip="Opens the mods folder" />
+                                        </UniformGrid>
+                                        <Button Content="↻  Check Updates" Click="CheckUpdates_Click"
+                                                ToolTip="Reloads the mods folder and asks Nexus for newer versions of your mods." />
+                                        <Button Content="Remove Mod" Click="Remove_Click" />
+
+                                        <Border Style="{StaticResource Card}" Margin="0,8,0,0">
+                                            <StackPanel>
+                                                <TextBlock Text="DETAILS" Style="{StaticResource SectionTitle}" />
+                                                <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontSize="12"
+                                                           Text="Select a mod to see its files." Foreground="{DynamicResource TextMuted}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="2,10,0,0" FontSize="11"
+                                                   Text="The mod at the top wins when two mods change the same file. Drag &amp; drop .zip / .rar / .7z files (or folders) onto this window to install." />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+
+                    <!-- ============================== SETTINGS ============================== -->
+                    <TabItem Header="Settings">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel MaxWidth="640" HorizontalAlignment="Left">
+                                <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="APPEARANCE" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="Theme" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,10" />
+                                        <RadioButton x:Name="ThemeSystem" GroupName="Theme" Content="System default (follows Windows light / dark mode)" Checked="Theme_Checked" />
+                                        <RadioButton x:Name="ThemeLight" GroupName="Theme" Content="Light" Checked="Theme_Checked" />
+                                        <RadioButton x:Name="ThemeDark" GroupName="Theme" Content="Dark" Checked="Theme_Checked" Margin="0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="MOD LOADER" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock x:Name="SettingsModLoaderText" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
+                                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,6,0,10" FontSize="12"
+                                                   Text="The AOT3 Mod Loader (Nexus mod #13) is built into the manager: its files stay in MOD MANAGER\_system, it is not in the mods list, and it goes into the game with every Apply that has mods. Then mods that each bring a dinput8.dll run together. Restore Vanilla takes it out with everything else. Download it from its Nexus page; Install Mod Loader picks the download up from your Downloads folder." />
+                                        <CheckBox x:Name="UseModLoaderCheck" Content="Use the Mod Loader" FontWeight="SemiBold" Click="UseModLoader_Click" Margin="0,0,0,10" />
+                                        <WrapPanel>
+                                            <Button x:Name="SettingsModLoaderButton" Content="Install Mod Loader..." Click="InstallModLoader_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" />
+                                            <Button Content="Get it on Nexus" Click="GetModLoader_Click" Margin="0,0,8,6" />
+                                            <Button x:Name="RemoveModLoaderButton" Content="Remove Mod Loader" Click="RemoveModLoader_Click" Margin="0,0,8,6" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="AFTER LAUNCHING THE GAME" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="When Apply &amp; Launch starts the game, the manager should..." FontWeight="SemiBold" FontSize="14" Margin="0,0,0,10" />
+                                        <RadioButton x:Name="AfterKeep" GroupName="AfterLaunch" Content="Stay open" Checked="AfterLaunch_Checked" />
+                                        <RadioButton x:Name="AfterMinimize" GroupName="AfterLaunch" Content="Minimize to the taskbar" Checked="AfterLaunch_Checked" />
+                                        <RadioButton x:Name="AfterClose" GroupName="AfterLaunch" Content="Close" Checked="AfterLaunch_Checked" Margin="0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="INSTALLING" Style="{StaticResource SectionTitle}" />
+                                        <CheckBox x:Name="HardLinksCheck" Content="Use hard links" FontWeight="SemiBold" FontSize="14" Click="HardLinks_Click" />
+                                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="26,6,0,0" FontSize="12"
+                                                   Text="Mod files are linked into the game instead of copied: instant, and no extra disk space even for 1 GB videos. Turn off to always copy (needed if the mods folder is on another drive)." />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="FOLDERS" Style="{StaticResource SectionTitle}" />
+                                        <WrapPanel>
+                                            <Button Content="Manager Folder" Click="OpenManagerFolder_Click" Margin="0,0,8,6" />
+                                            <Button Content="Backups of Original Files" Click="OpenBackupFolder_Click" Margin="0,0,8,6" />
+                                            <Button Content="Log File" Click="OpenLog_Click" Margin="0,0,8,6" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}" Padding="18">
+                                    <StackPanel>
+                                        <TextBlock Text="ABOUT" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock x:Name="AboutText" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                </TabControl>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</Window>

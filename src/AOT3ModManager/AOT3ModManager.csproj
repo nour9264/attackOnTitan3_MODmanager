@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>AOT3ModManager</AssemblyName>
+    <RootNamespace>AOT3ModManager</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Version>0.7.2</Version>
+    <Product>AOT3 Mod Manager</Product>
+    <AssemblyTitle>AOT3 Mod Manager</AssemblyTitle>
+    <Description>Mod manager for Attack on Titan 3 (A.O.T. 3): installs, combines and removes mods, restores the original game files.</Description>
+    <Company>AOT3 Mod Manager</Company>
+    <Authors>AOT3 Mod Manager</Authors>
+    <Copyright>AOT3 Mod Manager, 2026</Copyright>
+
+    <!-- Nothing to install for the people who use it: the .NET runtime is inside the exe. Not compressed and the few
+         native DLLs sit next to the exe instead of being unpacked to %TEMP% at start: packed, self-extracting exes are
+         what antivirus heuristics (and Nexus' virus scan) flag. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Background (Eren in the Paths), header logo (Eren's face) and window icon (Eren's eye) are built into the exe. -->
+    <Resource Include="Assets\background.jpg" />
+    <Resource Include="Assets\logo.png" />
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AOT3ModManager.Core\AOT3ModManager.Core.csproj" />
+  </ItemGroup>
+
+</Project>

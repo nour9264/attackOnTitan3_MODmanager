@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>AOT3ModManager.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AOT3ModManager.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Size and MD5 of the original game files, for Full Verify (see VanillaVerifier.BuiltInList). -->
+    <EmbeddedResource Include="Data\game-files.txt" LogicalName="AOT3ModManager.Core.game-files.txt" />
+  </ItemGroup>
+
+</Project>

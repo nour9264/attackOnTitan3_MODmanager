@@ -1,0 +1,39 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Colours only. Every key here also exists in Light.xaml; controls use them through DynamicResource. -->
+    <SolidColorBrush x:Key="WindowBg" Color="#0B0F16" />
+    <LinearGradientBrush x:Key="BackdropOverlay" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#D90B0F16" Offset="0" />
+        <GradientStop Color="#A60B0F16" Offset="0.5" />
+        <GradientStop Color="#4D0B0F16" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HeaderBg" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#E6070A10" Offset="0" />
+        <GradientStop Color="#8C070A10" Offset="0.6" />
+        <GradientStop Color="#33070A10" Offset="1" />
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="Surface" Color="#99111821" />
+    <SolidColorBrush x:Key="SurfaceSolid" Color="#131A24" />
+    <SolidColorBrush x:Key="SurfaceAlt" Color="#CC1B2430" />
+    <SolidColorBrush x:Key="RowHover" Color="#2636C5C8" />
+    <SolidColorBrush x:Key="RowSelected" Color="#4436C5C8" />
+    <SolidColorBrush x:Key="Line" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="Text" Color="#E8EEF4" />
+    <SolidColorBrush x:Key="TextMuted" Color="#8C9AAB" />
+    <SolidColorBrush x:Key="Accent" Color="#36C5C8" />
+    <SolidColorBrush x:Key="AccentHover" Color="#5ED8DA" />
+    <SolidColorBrush x:Key="OnAccent" Color="#06181A" />
+    <SolidColorBrush x:Key="ButtonBg" Color="#CC1F2935" />
+    <SolidColorBrush x:Key="ButtonHover" Color="#E62A3644" />
+    <SolidColorBrush x:Key="ButtonPressed" Color="#33424F" />
+    <SolidColorBrush x:Key="InputBg" Color="#CC0E141C" />
+    <SolidColorBrush x:Key="LogBg" Color="#B3080B10" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#55FFFFFF" />
+
+    <SolidColorBrush x:Key="StatusNeutral" Color="#CC1F2935" />
+    <SolidColorBrush x:Key="StatusVanilla" Color="#CC1E5C3A" />
+    <SolidColorBrush x:Key="StatusPending" Color="#CC6B4E12" />
+    <SolidColorBrush x:Key="StatusApplied" Color="#CC17476B" />
+    <SolidColorBrush x:Key="StatusError" Color="#CC6E1F1F" />
+</ResourceDictionary>
