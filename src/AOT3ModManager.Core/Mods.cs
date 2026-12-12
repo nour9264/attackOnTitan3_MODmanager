@@ -68,6 +68,10 @@ public sealed class Mod
     /// <summary>Reads player_editable from every aot3mods\mods\&lt;part&gt;\files.json the mod ships.</summary>
     internal void ReadPlayerEditable()
     {
+        // A settings file a mod ships is the player's to change (the gear button edits it).
+        foreach (var rel in Files.Keys.Where(f => f.EndsWith(".ini", RelPath.Comparison) || f.EndsWith(".cfg", RelPath.Comparison)))
+            PlayerEditable.Add(rel);
+
         foreach (var (rel, src) in Files)
         {
             var m = Regex.Match(rel, @"^(aot3mods/mods/[^/]+)/files\.json$", RegexOptions.IgnoreCase);

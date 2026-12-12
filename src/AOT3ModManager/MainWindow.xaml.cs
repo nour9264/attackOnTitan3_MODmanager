@@ -40,6 +40,10 @@ public sealed class ModRow : INotifyPropertyChanged
         set { if (_status != value) { _status = value; Changed(nameof(Status)); } }
     }
 
+    /// <summary>The mod has settings files: the gear button shows.</summary>
+    public bool HasSettings { get; init; }
+    public Visibility SettingsVisibility => HasSettings ? Visibility.Visible : Visibility.Hidden;
+
     public string Name => Mod.DisplayName;
     public string ByAuthor => string.IsNullOrWhiteSpace(Mod.Meta.Author) ? "" : "  by " + Mod.Meta.Author;
     public string Version => Mod.Meta.Version ?? "";
@@ -220,8 +224,9 @@ public partial class MainWindow : Window
             try
             {
                 var enabled = _ctx.EnabledIds();
+                var manifest = _ctx.Store.LoadManifest();
                 foreach (var m in _ctx.LoadMods())
-                    _rows.Add(new ModRow { Mod = m, Enabled = enabled.Contains(m.Id) });
+                    _rows.Add(new ModRow { Mod = m, Enabled = enabled.Contains(m.Id), HasSettings = ModConfig.Find(m, _ctx.GamePath, manifest).Count > 0 });
             }
             catch (Exception ex)
             {
@@ -722,6 +727,16 @@ public partial class MainWindow : Window
     }
 
     private static string RelPathFileName(string rel) => RelPath.FileName(rel);
+
+    private void ModSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not ModRow row || _ctx.GamePath == null) return;
+        ModsGrid.SelectedItem = row;
+        var files = ModConfig.Find(row.Mod, _ctx.GamePath, _ctx.Store.LoadManifest());
+        if (files.Count == 0) return;
+        new ModSettingsWindow(this, _ctx, row.Mod, files).ShowDialog();
+        UpdateStatus();
+    }
 
     private void OpenNexus_Click(object sender, RoutedEventArgs e)
     {

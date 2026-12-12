@@ -172,6 +172,16 @@
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
+                                                <DataGridTemplateColumn Header="" Width="40">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <!-- U+E713 = the Windows "Settings" gear -->
+                                                            <Button Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Click="ModSettings_Click"
+                                                                    Visibility="{Binding SettingsVisibility}" AutomationProperties.Name="Mod settings"
+                                                                    Padding="6,3" Margin="0" FontSize="13" ToolTip="Settings of this mod" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
                                                 <DataGridTemplateColumn Header="VERSION" Width="72">
                                                     <DataGridTemplateColumn.CellTemplate>
                                                         <DataTemplate>

@@ -16,6 +16,7 @@ t.Run("crash at every step of deploy/undeploy recovers to a clean state", Tests.
 t.Run("Mod Loader present: normal dinput8.dll mods run side by side as <mod>.asi", Tests.ModLoader);
 t.Run("Python __pycache__ folders go with their mod", Tests.PythonCaches);
 t.Run("the Mod Loader download is found in Downloads", Tests.FindModLoaderZip);
+t.Run("mod settings: gear finds the .ini, edits in place, edits are kept", Tests.ModSettings);
 t.Run("built-in Mod Loader: lives in _system, goes in with the mods, adopted when dropped", Tests.BuiltInModLoader);
 t.Run("requirements: AI Companions needs Mod Loader + Menu Creation", Tests.Requires);
 t.Run("Mod Loader status.json is matched to mods", Tests.LoaderStatus);
@@ -644,6 +645,52 @@ static class Tests
         listed = ctx.LoadMods();
         Assert.True(ctx.ModLoader?.Meta.Version == "1.0.6" && !listed.Any(m => m.IsModLoader), "adopted as the built-in loader");
         Assert.True(!ctx.Repo.LoadList().Order.Any(id => id.StartsWith("Mod Loader")), "and taken off the list");
+    }
+
+    public static void ModSettings()
+    {
+        using var s = new Sandbox();
+        var vanilla = s.Snapshot();
+        var ctx = new ManagerContext(s.Manager);
+
+        // Titan Shift: the gear finds its TitanShift.ini (made by the mod at its first start) and describes it
+        var titan = s.InstallMod("Titan Shift", ("dinput8.dll", 520), ("TitanShift/pace.bin", 10));
+        var noIntro = s.InstallMod("No-Intro", ("version.dll", 300), ("scripts/AOT3-No-Intro.ini", 0), ("scripts/AOT3-No-Intro.asi", 50));
+        File.WriteAllText(Path.Combine(noIntro.Folder, "files", "scripts", "AOT3-No-Intro.ini"), ":: banner\r\n[NoIntro]\r\nSkipLogos=1\r\nLog=0\r\n");
+        var mods = ctx.LoadMods();
+        titan = mods.Single(m => m.Id == titan.Id);
+        noIntro = mods.Single(m => m.Id == noIntro.Id);
+        Assert.True(ctx.CreateDeployer().Apply([titan, noIntro]).Success, "apply");
+
+        var ini = Path.Combine(s.Game, "TitanShift", "TitanShift.ini");
+        File.WriteAllText(ini, "; Titan Shift settings.\r\n[TitanShift]\r\n; Keys (F1 to F12)\r\nKeyTransform=F10\r\n; How much tougher\r\nToughness=4\r\nHealth=1\r\n");
+        var files = ModConfig.Find(titan, s.Game, s.Store().LoadManifest());
+        var titanIni = files.Single(f => f.Rel == "TitanShift/TitanShift.ini");
+        Assert.True(titanIni.Spec != null && titanIni.Spec.Settings.Any(x => x.Key == "BlowsToKill"), "described settings");
+
+        // Editing keeps comments and order; a missing key is added to its section
+        var doc = IniDocument.Load(ini);
+        Assert.Eq(doc.Entries().First(e => e.Key == "KeyTransform").Comment, "Keys (F1 to F12)", "comment read as the explanation");
+        doc.Set("TitanShift", "Toughness", "6");
+        doc.Set("TitanShift", "BlowsToKill", "3");
+        doc.Save(ini);
+        var text = File.ReadAllText(ini);
+        Assert.True(text.Contains("; How much tougher\r\nToughness=6") && text.Contains("BlowsToKill=3") && text.StartsWith("; Titan Shift settings."), "written in place");
+
+        // A shipped .ini changed through the gear is the player's file: no "changed outside the manager"
+        var shipped = ModConfig.Find(noIntro, s.Game, s.Store().LoadManifest()).Single(f => f.Rel == "scripts/AOT3-No-Intro.ini");
+        Assert.True(shipped.Spec != null && shipped.FullPath.StartsWith(s.Game), "edited in the game while applied");
+        var nd = IniDocument.Load(shipped.FullPath);
+        nd.Set("NoIntro", "SkipLogos", "0");
+        nd.Save(shipped.FullPath);
+        ctx.AcceptPlayerEdit(shipped.Rel);
+        var rep = ctx.CreateDeployer().Apply([titan, noIntro]);
+        Assert.True(rep.Success && rep.Blocked.Count == 0, "not blocked after the edit");
+        Assert.True(File.ReadAllText(shipped.FullPath).Contains("SkipLogos=0"), "edit kept");
+
+        File.Delete(ini);
+        ctx.CreateDeployer().Apply([]);
+        Assert.Eq(s.Snapshot(), vanilla, "vanilla");
     }
 
     public static void FindModLoaderZip()

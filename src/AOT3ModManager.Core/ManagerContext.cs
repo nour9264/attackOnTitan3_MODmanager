@@ -184,6 +184,23 @@ public sealed class ManagerContext
         return mod.IsModLoader ? ModLoader : null;
     }
 
+    /// <summary>
+    /// After the settings window changed a file the manager put into the game: it is the player's file now (kept, never
+    /// reported as "changed outside the manager"). A hard-linked copy shares its time stamp with the mod's own file, so
+    /// the source stamp follows too and the next Apply does not redeploy it.
+    /// </summary>
+    public void AcceptPlayerEdit(string rel)
+    {
+        var m = Store.LoadManifest();
+        if (m.Find(rel) is not { } e || GamePath == null) return;
+        var (size, mtime) = FileOps.Stamp(RelPath.ToFull(GamePath, rel));
+        e.Editable = true;
+        e.DeployedSize = size;
+        e.DeployedMtime = mtime;
+        if (File.Exists(e.Source)) (e.SourceSize, e.SourceMtime) = FileOps.Stamp(e.Source);
+        Store.SaveManifest(m);
+    }
+
     /// <summary>Deletes the built-in Mod Loader. Refused while its files are in the game (turn it off and Apply first).</summary>
     public string? RemoveModLoader()
     {

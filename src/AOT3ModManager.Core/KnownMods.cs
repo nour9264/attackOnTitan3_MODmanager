@@ -66,6 +66,51 @@ public static class KnownMods
     public static IReadOnlyList<Requirement> RequiresFor(Mod mod) =>
         mod.Meta.NexusId is { } id && Requires.TryGetValue(id, out var r) ? r : [];
 
+    /// <summary>
+    /// Settings files described for the settings window (from the mods' own readme and the comments in their .ini).
+    /// Matched by the mod's Nexus id or by the mod having files in the same folder.
+    /// </summary>
+    private static readonly (int NexusId, ConfigSpec Spec)[] Configs =
+    [
+        (24, new ConfigSpec("TitanShift/TitanShift.ini", "TitanShift",
+            "Titan Shift makes this file at its first game start. A change counts from the next start of the game.",
+        [
+            new("KeyTransform", SettingKind.Key, "Key to bite your hand and transform, and to change back to the Scout.", "F10"),
+            new("KeyNext", SettingKind.Key, "Key to choose which Titan the next transformation makes.", "F11"),
+            new("Health", SettingKind.Toggle, "Titans really hurt the Titan you play. When its health runs out you are the Scout again. Off: your Titan cannot be hurt.", "1"),
+            new("Toughness", SettingKind.Number, "How much tougher your Titan is than the game's own numbers. 1 = the game's own damage, 4 = a quarter of it.", "4", 1, 20, 0.5, "x"),
+            new("Regen", SettingKind.Number, "Health back per second, in percent of full, after 6 seconds without a hit. 0 = none.", "1.2", 0, 10, 0.1, "%/s"),
+            new("Cooldown", SettingKind.Number, "Seconds before you can transform again after changing back. 0 = no wait.", "8", 0, 120, 1, "s"),
+            new("BerserkSeconds", SettingKind.Number, "How long the Attack Titan's Berserk move lasts.", "25", 1, 120, 1, "s"),
+            new("BlowsToKill", SettingKind.Number, "How many separate blows bring a Titan down. 1 = one blow.", "1", 1, 10, 1),
+            new("AttackReach", SettingKind.Number, "How far your blows reach, in percent. 100 = normal, 60 = shorter.", "100", 30, 150, 5, "%"),
+            new("PanelSize", SettingKind.Number, "Size of the move list and of the name card, in percent. 100 = normal, 130 = bigger.", "100", 60, 200, 5, "%"),
+            new("Panel", SettingKind.Toggle, "Shows the move list (your keys) on screen.", "1"),
+            new("DamageNumbers", SettingKind.Toggle, "Shows the damage numbers of your blows.", "1"),
+            new("Blood", SettingKind.Toggle, "Blood effects.", "1"),
+            new("HandBite", SettingKind.Toggle, "The Scout bites his hand before the transformation.", "1"),
+            new("CameraScene", SettingKind.Toggle, "The camera shows the transformation as a scene.", "1"),
+            new("ArrivalRoar", SettingKind.Toggle, "The Titan roars by himself when he has come, with the black bars. Off: you can move at once.", "0"),
+            new("CameraShake", SettingKind.Toggle, "The camera shakes with the Titan's steps and blows.", "1"),
+            new("BodyStays", SettingKind.Toggle, "After you change back, the Titan's body stays behind for a while.", "1"),
+        ])),
+        (4, new ConfigSpec("scripts/AOT3-No-Intro.ini", "NoIntro",
+            "A change counts from the next start of the game.",
+        [
+            new("SkipLogos", SettingKind.Toggle, "Skips the company logos at game start.", "1"),
+            new("SkipOpeningMovie", SettingKind.Toggle, "Skips the opening movie.", "1"),
+            new("SkipPressAnyKey", SettingKind.Toggle, "Skips the 'press any key' title screen.", "1"),
+            new("Log", SettingKind.Toggle, "Writes a log file (for bug reports).", "0"),
+        ])),
+    ];
+
+    public static IEnumerable<ConfigSpec> ConfigsFor(Mod mod) =>
+        Configs.Where(c => mod.Meta.NexusId == c.NexusId ||
+                           mod.Files.ContainsKey(c.Spec.Rel) ||
+                           (RelPath.Parent(c.Spec.Rel) is { } dir && !dir.Equals("scripts", RelPath.Comparison) &&
+                            mod.Files.Keys.Any(f => RelPath.IsUnder(f, dir))))
+               .Select(c => c.Spec);
+
     public static string? NoteFor(Mod mod) => mod.Meta.NexusId is { } id ? Notes.GetValueOrDefault(id) : null;
 
     public static string? BeforeRemovingFor(Mod mod) => mod.Meta.NexusId is { } id ? BeforeRemoving.GetValueOrDefault(id) : null;
