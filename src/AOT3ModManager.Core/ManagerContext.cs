@@ -16,6 +16,20 @@ public sealed class Settings
     public bool ModLoaderPrompted { get; set; }
     /// <summary>Put the built-in Mod Loader into the game together with the mods (when it is installed).</summary>
     public bool UseModLoader { get; set; } = true;
+    /// <summary>
+    /// Load the Mod Loader's "AOT3 Hook" plugin even when no ticked mod needs it. It hooks the keyboard the same way
+    /// Titan Shift does and the two crash the game together (stack overflow), so by default it runs only for the mods
+    /// that need it (AI Companions, Menu Creation).
+    /// </summary>
+    public bool AlwaysLoadAot3Hook { get; set; }
+    /// <summary>
+    /// With the Mod Loader: mods' asset\ files go to aot3mods\files\&lt;mod&gt; and the loader serves them while the game runs
+    /// (Mod Loader 1.0.25 "File mods"). The game's own files are then never moved, and two mods that change different entries
+    /// of one archive both work.
+    /// </summary>
+    public bool ServeFileMods { get; set; } = true;
+    /// <summary>The Mod Loader runs as XAudio2_9.dll and .asi files go to plugins\asi, so that Project Liberio starts.</summary>
+    public bool LiberioMode { get; set; }
 }
 
 public interface IArchiveExtractor
@@ -49,6 +63,7 @@ public sealed class ZipExtractor : IArchiveExtractor
 ///   &lt;manager&gt;\AOT3ModManager.exe
 ///   &lt;manager&gt;\settings.json
 ///   &lt;manager&gt;\mods.json        order + ticked mods
+///   &lt;manager&gt;\presets.json     named copies of mods.json the player can switch between
 ///   &lt;manager&gt;\mods\&lt;mod&gt;\...
 ///   &lt;manager&gt;\_system\Mod Loader\...  the built-in Mod Loader (not a mod in the list)
 ///   &lt;manager&gt;\_state\...       manifest, journal, baseline, backup
@@ -63,6 +78,7 @@ public sealed class ManagerContext
     public string TempDir => Path.Combine(StateDir, "tmp");
     public string SettingsPath => Path.Combine(ManagerDir, "settings.json");
     public string ListPath => Path.Combine(ManagerDir, "mods.json");
+    public string PresetsPath => Path.Combine(ManagerDir, "presets.json");
 
     public Settings Settings { get; private set; }
 
@@ -170,11 +186,93 @@ public sealed class ManagerContext
         Repo.SaveList(list);
     }
 
-    /// <summary>The ticked mods plus the built-in Mod Loader on top, when it is installed, turned on and there are mods to apply.</summary>
-    public List<Mod> WithModLoader(IReadOnlyList<Mod> enabledTopFirst) =>
-        ModLoader != null && Settings.UseModLoader && enabledTopFirst.Count > 0 && !enabledTopFirst.Any(m => m.IsModLoader)
-            ? [ModLoader, .. enabledTopFirst]
-            : enabledTopFirst.ToList();
+    /// <summary>
+    /// The ticked mods plus the built-in Mod Loader on top, when it is installed, turned on and there are mods to apply.
+    /// When no ticked mod needs the loader's AOT3 Hook, a load_order.txt that switches it off comes along (see
+    /// <see cref="Settings.AlwaysLoadAot3Hook"/>).
+    /// </summary>
+    public List<Mod> WithModLoader(IReadOnlyList<Mod> enabledTopFirst)
+    {
+        if (ModLoader == null || !Settings.UseModLoader || enabledTopFirst.Count == 0 || enabledTopFirst.Any(m => m.IsModLoader))
+            return enabledTopFirst.ToList();
+        List<Mod> mods = Aot3HookOn(enabledTopFirst) ? [ModLoader, .. enabledTopFirst] : [ModLoader, HookOffMod(), .. enabledTopFirst];
+        if (FileModsOrderMod(enabledTopFirst) is { } order) mods.Insert(1, order);
+        return mods;
+    }
+
+    /// <summary>How the files go in while the Mod Loader is applied (Settings: file mods, Liberio mode).</summary>
+    public LoaderOptions LoaderOptions => new(Settings.ServeFileMods, Settings.LiberioMode);
+
+    /// <summary>
+    /// The file mods of the ticked mods under aot3mods\files, in the order filemods.txt wants them: lowest priority first,
+    /// since there a mod lower in the list wins, and in the manager's list the top one does.
+    /// </summary>
+    public List<string> FileModOrder(IReadOnlyList<Mod> enabledTopFirst)
+    {
+        var names = new List<string>();
+        foreach (var mod in enabledTopFirst.Reverse().Where(m => !m.IsModLoader))
+        {
+            if (Settings.ServeFileMods && mod.Files.Keys.Any(f => RelPath.IsUnder(f, "asset"))) names.Add(Deployer.FileModName(mod));
+            // Mods made for the loader ship aot3mods\files\<their name>\asset\... themselves.
+            names.AddRange(mod.Files.Keys.Where(f => RelPath.IsUnder(f, Deployer.FileModsDir))
+                .Select(f => f[(Deployer.FileModsDir.Length + 1)..]).Where(r => r.Contains('/')).Select(r => r.Split('/')[0]));
+        }
+        return names.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// aot3mods\files\filemods.txt in the manager's order, deployed like a mod file so Restore Vanilla removes it. Written once
+    /// per order into _system\_generated (a new name for each order, so a hard-linked copy in the game is never written through).
+    /// </summary>
+    private Mod? FileModsOrderMod(IReadOnlyList<Mod> enabledTopFirst)
+    {
+        var names = FileModOrder(enabledTopFirst);
+        if (names.Count == 0) return null;
+        var text = "# Written by AOT3 Mod Manager from its mods list. A mod lower here wins (the top of the manager's list).\r\n" +
+                   "# Change the order in the manager: it writes this file again with every Apply.\r\n" +
+                   string.Concat(names.Select(n => $"{n} : 1\r\n"));
+        var dir = Path.Combine(SystemDir, "_generated");
+        var file = Path.Combine(dir, $"filemods-{FileOps.Md5Text(text)[..8]}.txt");
+        if (!File.Exists(file) || File.ReadAllText(file) != text)
+        {
+            Directory.CreateDirectory(dir);
+            FileOps.DeleteFile(file);
+            File.WriteAllText(file, text);
+        }
+        // Older orders nothing in the game uses any more.
+        var inGame = Store.LoadManifest().Entries.Select(e => e.Source).ToHashSet(RelPath.Comparer);
+        foreach (var old in Directory.EnumerateFiles(dir, "filemods-*.txt").Where(f => f != file && !inGame.Contains(f)))
+            FileOps.DeleteFile(old);
+        var mod = new Mod { Id = "Mod Loader file mods order", Folder = dir, Meta = new ModMeta { Name = "Mod Loader file mods order" } };
+        mod.Files[Deployer.FileModsDir + "/filemods.txt"] = file;
+        return mod;
+    }
+
+    public bool Aot3HookOn(IReadOnlyList<Mod> enabled) => Settings.AlwaysLoadAot3Hook || enabled.Any(KnownMods.NeedsAot3Hook);
+
+    /// <summary>
+    /// plugins\load_order.txt with "-aot3_hook.dll": the Mod Loader's documented way to switch one of its plugins off.
+    /// The file is written once into _system\_generated (same bytes and time stamp afterwards, so Apply leaves it alone)
+    /// and deployed like a mod file: Restore Vanilla removes it.
+    /// </summary>
+    private Mod HookOffMod()
+    {
+        var dir = Path.Combine(SystemDir, "_generated");
+        var file = Path.Combine(dir, "load_order.txt");
+        const string text = "# Written by AOT3 Mod Manager.\r\n" +
+                            "# AOT3 Hook is off: it hooks the keyboard like Titan Shift does and the two crash the game together.\r\n" +
+                            "# Mods that need it (AI Companions, Menu Creation) turn it back on, or tick it in the manager's Settings.\r\n" +
+                            "-aot3_hook.dll\r\n";
+        if (!File.Exists(file) || File.ReadAllText(file) != text)
+        {
+            Directory.CreateDirectory(dir);
+            FileOps.DeleteFile(file); // never write through a hard link into the game's copy
+            File.WriteAllText(file, text);
+        }
+        var mod = new Mod { Id = "Mod Loader options", Folder = dir, Meta = new ModMeta { Name = "Mod Loader options" } };
+        mod.Files["plugins/load_order.txt"] = file;
+        return mod;
+    }
 
     /// <summary>Installs a Mod Loader download as the built-in Mod Loader. Returns null (and keeps it as a normal mod) if it is not one.</summary>
     public Mod? InstallModLoader(string path, IEnumerable<IArchiveExtractor> extractors, Action<string>? log = null)
@@ -208,8 +306,40 @@ public sealed class ManagerContext
         if (Store.LoadManifest().Entries.Any(e => e.ModId.Equals(ModLoader.Id, RelPath.Comparison)))
             return "The Mod Loader is in the game right now. Turn 'Use the Mod Loader' off and press Apply (or Restore Vanilla) first.";
         ModRepository.DeleteFolder(ModLoader.Folder);
+        var generated = Path.Combine(SystemDir, "_generated");
+        if (Directory.Exists(generated)) ModRepository.DeleteFolder(generated);
         ModLoader = null;
         return null;
+    }
+
+    /// <summary>
+    /// ModLoader-settings.ini beside AOT3.exe: the Mod Loader's own settings (its window's Settings tab writes the same file).
+    /// It is the player's file, so the manager only changes the keys the player switches and keeps every other line.
+    /// </summary>
+    public const string LoaderSettingsFile = "ModLoader-settings.ini";
+
+    public string? LoaderSetting(string section, string key)
+    {
+        var path = GamePath is { } g ? Path.Combine(g, LoaderSettingsFile) : null;
+        try { return path != null && File.Exists(path) ? IniDocument.Load(path).Get(section, key) : null; }
+        catch (IOException) { return null; }
+    }
+
+    public void SetLoaderSetting(string section, string key, string value)
+    {
+        var path = Path.Combine(GamePath ?? throw new InvalidOperationException("Choose the game folder first."), LoaderSettingsFile);
+        var doc = File.Exists(path) ? IniDocument.Load(path) : IniDocument.Empty("; AOT3 Mod Loader settings. A missing key keeps its default.");
+        doc.Set(section, key, value);
+        doc.Save(path);
+    }
+
+    /// <summary>Crash dumps the Mod Loader wrote (aot3mods\crashdumps), newest first.</summary>
+    public List<FileInfo> CrashDumps()
+    {
+        var dir = GamePath is { } g ? Path.Combine(g, "aot3mods", "crashdumps") : null;
+        if (dir == null || !Directory.Exists(dir)) return [];
+        try { return new DirectoryInfo(dir).EnumerateFiles("*.dmp").OrderByDescending(f => f.LastWriteTimeUtc).ToList(); }
+        catch (IOException) { return []; }
     }
 
     public HashSet<string> EnabledIds() => new(Repo.LoadList().Enabled, RelPath.Comparer);
@@ -224,16 +354,45 @@ public sealed class ManagerContext
         });
     }
 
+    public PresetList LoadPresets() => FileOps.ReadJson<PresetList>(PresetsPath) ?? new PresetList();
+
+    /// <summary>Saves the current mods list (order + ticks) as a preset, replacing one of the same name.</summary>
+    public void SavePreset(string name)
+    {
+        var presets = LoadPresets();
+        presets.Save(name, Repo.LoadList());
+        FileOps.WriteJsonAtomic(PresetsPath, presets);
+    }
+
+    public void DeletePreset(string name)
+    {
+        var presets = LoadPresets();
+        if (presets.Delete(name)) FileOps.WriteJsonAtomic(PresetsPath, presets);
+    }
+
+    /// <summary>
+    /// Makes a preset the current mods list (nothing goes into the game until Apply). Returns the preset's mods that are not
+    /// installed any more, or null when there is no preset of that name.
+    /// </summary>
+    public List<string>? LoadPreset(string name)
+    {
+        if (LoadPresets().Find(name) is not { } preset) return null;
+        var (list, missing) = PresetList.Apply(preset, Repo.LoadList().Order);
+        Repo.SaveList(list);
+        return missing;
+    }
+
     public Deployer CreateDeployer(Action<string>? log = null) =>
         new(GamePath ?? throw new InvalidOperationException("Choose the game folder first."), Store, log)
         {
             UseHardLinks = Settings.UseHardLinks,
+            Options = LoaderOptions,
         };
 
     /// <summary>True if what is in the game folder differs from the ticked mods.</summary>
     public bool HasPendingChanges(IReadOnlyList<Mod> enabledTopFirst)
     {
-        var desired = Deployer.Plan(enabledTopFirst);
+        var desired = Deployer.Plan(enabledTopFirst, options: LoaderOptions);
         var entries = Store.LoadManifest().Entries;
         if (entries.Count != desired.Count) return true;
         foreach (var e in entries)

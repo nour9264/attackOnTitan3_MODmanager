@@ -98,6 +98,13 @@ public sealed class StateStore
     }
     public void SaveBaseline(Baseline b) => FileOps.WriteJsonAtomic(BaselinePath, b);
 
+    /// <summary>known-files.json: files the player said are part of their game (DLC added by hand), checked like the built-in list.</summary>
+    private string KnownFilesPath => Path.Combine(Dir, "known-files.json");
+    public List<GameFile> LoadKnownFiles() => FileOps.ReadJson<List<GameFile>>(KnownFilesPath) ?? [];
+    public void SaveKnownFiles(List<GameFile> files) => FileOps.WriteJsonAtomic(KnownFilesPath, files);
+
+    public HashCache HashCache() => new(Path.Combine(Dir, "hash-cache.json"));
+
     /// <summary>The journal lines in order, or null when there is no journal. A torn last line (crash mid-write) is ignored.</summary>
     public List<Journal>? LoadJournal()
     {

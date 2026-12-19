@@ -19,6 +19,7 @@ public sealed class ModSettingsWindow : Window
 
     private readonly ManagerContext _ctx;
     private readonly List<Field> _fields = [];
+    private readonly List<ChoiceBox> _dropdowns = [];
     private readonly TextBlock _status;
 
     public ModSettingsWindow(Window owner, ManagerContext ctx, Mod mod, IReadOnlyList<ModConfigFile> files)
@@ -96,13 +97,14 @@ public sealed class ModSettingsWindow : Window
         {
             // keys the manager has no description for: shown with the comment the mod wrote above them
             foreach (var e in doc.Entries().Where(e => !shown.Contains(e.Key)))
-                card.Children.Add(Row(file, e.Section, e.Key, e.Value, null, e.Comment));
+                card.Children.Add(Row(file, e.Section, e.Key, e.Value, null, e.Comment, e.Choices));
+            FollowParents(file);
         }
 
         return new Border { Style = (Style)FindResource("Card"), Padding = new Thickness(16, 14, 16, 6), Margin = new Thickness(0, 0, 0, 14), Child = card };
     }
 
-    private UIElement Row(ModConfigFile file, string section, string key, string value, SettingSpec? spec, string? comment)
+    private UIElement Row(ModConfigFile file, string section, string key, string value, SettingSpec? spec, string? comment, IniChoices? choices = null)
     {
         var row = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -115,12 +117,58 @@ public sealed class ModSettingsWindow : Window
         if (spec != null) text.Children.Add(Muted($"Default: {DefaultText(spec)}", 11, new Thickness(0, 2, 0, 0)));
         row.Children.Add(text);
 
-        var (control, read, write) = Control(spec, value);
+        var (control, read, write) = spec == null && choices != null ? Dropdown(file, section, key, choices, value) : Control(spec, value);
         Grid.SetColumn(control, 1);
         control.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(control);
         _fields.Add(new Field(file, section, key, spec, read, write));
         return row;
+    }
+
+    /// <summary>A dropdown the mod describes in its own .ini (see <see cref="IniChoices"/>).</summary>
+    private (FrameworkElement, Func<string>, Action<string>) Dropdown(ModConfigFile file, string section, string key, IniChoices choices, string value)
+    {
+        var combo = new ComboBox { DisplayMemberPath = nameof(IniChoice.Label), MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Right };
+        var box = new ChoiceBox(file, section, key, combo, choices, value);
+        _dropdowns.Add(box);
+        box.Fill(choices.Items, value);
+        return (combo, () => (combo.SelectedItem as IniChoice)?.Value ?? value, v => box.Select(v));
+    }
+
+    /// <summary>Second dropdowns ("choices when Character = ...") get the entries of what their first dropdown shows, now and on every change.</summary>
+    private void FollowParents(ModConfigFile file)
+    {
+        foreach (var child in _dropdowns.Where(d => d.File == file && d.Choices.DependsOn != null))
+        {
+            var parent = _dropdowns.FirstOrDefault(d => d.File == file && d.Section.Equals(child.Section, StringComparison.OrdinalIgnoreCase) &&
+                                                        d.Key.Equals(child.Choices.DependsOn, StringComparison.OrdinalIgnoreCase));
+            if (parent == null) continue;
+            child.Fill(child.Choices.For(parent.Value), child.Initial);
+            // a changed first dropdown: a value the new list does not have is dropped, not kept as an entry (it belonged
+            // to the old choice); with three dropdowns in a row the third then follows the second's new value
+            parent.Combo.SelectionChanged += (_, _) => child.Fill(child.Choices.For(parent.Value), child.Value, keepUnknown: false);
+        }
+    }
+
+    private sealed record ChoiceBox(ModConfigFile File, string Section, string Key, ComboBox Combo, IniChoices Choices, string Initial)
+    {
+        public string? Value => (Combo.SelectedItem as IniChoice)?.Value;
+
+        /// <summary>Shows these entries and selects the one with this value; a value the list does not have stays as an entry of its own (unless keepUnknown is false: then the first entry is selected).</summary>
+        public void Fill(IReadOnlyList<IniChoice> items, string? value, bool keepUnknown = true)
+        {
+            var list = items.ToList();
+            if (keepUnknown && value != null && value.Trim().Length > 0 && !list.Any(i => Same(i.Value, value)) && Same(value, Initial)) list.Add(new IniChoice(value.Trim(), value.Trim()));
+            Combo.ItemsSource = list;
+            Combo.SelectedItem = list.FirstOrDefault(i => value != null && Same(i.Value, value)) ?? list.FirstOrDefault();
+        }
+
+        public void Select(string value)
+        {
+            if (Combo.ItemsSource is IEnumerable<IniChoice> items && items.FirstOrDefault(i => Same(i.Value, value)) is { } hit) Combo.SelectedItem = hit;
+        }
+
+        private static bool Same(string a, string b) => a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     private (FrameworkElement, Func<string>, Action<string>) Control(SettingSpec? spec, string value)
@@ -137,8 +185,7 @@ public sealed class ModSettingsWindow : Window
                 var combo = new ComboBox { ItemsSource = Enumerable.Range(1, 12).Select(i => $"F{i}").ToList(), Width = 100, HorizontalAlignment = HorizontalAlignment.Right };
                 combo.SelectedItem = value.Trim().ToUpperInvariant();
                 return (combo, () => combo.SelectedItem as string ?? spec.Default, v => combo.SelectedItem = v.ToUpperInvariant());
-            }
-            case SettingKind.Number:
+            }            case SettingKind.Number:
             {
                 var slider = new Slider { Minimum = spec.Min, Maximum = spec.Max, SmallChange = spec.Step, LargeChange = spec.Step * 5,
                     TickFrequency = spec.Step, IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center };

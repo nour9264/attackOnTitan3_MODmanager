@@ -9,6 +9,15 @@ public sealed class Conflict
     public List<string> LoserIds { get; init; } = [];
 }
 
+/// <summary>How the files go in while the AOT3 Mod Loader is among the mods (both off = the way before Mod Loader 1.0.25).</summary>
+public sealed record LoaderOptions(bool FileMods = false, bool LiberioMode = false)
+{
+    public static readonly LoaderOptions Classic = new();
+}
+
+/// <summary>A file in the game that keeps Project Liberio from starting, with the mod that put it there.</summary>
+public sealed record LiberioBlocker(string Rel, string ModName, string Reason);
+
 public sealed class BlockedFile
 {
     public string Rel { get; init; } = "";
@@ -52,11 +61,67 @@ public sealed class Deployer
     /// which mods that look for their data beside their DLL (Titan Shift's TitanShift\ folder) need. One name per mod,
     /// so several dinput8 mods work at once. (Mod Loader README, "Another mod also ships a dinput8.dll".)
     /// </summary>
-    public static string ProxyAsiName(Mod mod)
+    public static string ProxyAsiName(Mod mod) => SafeName(mod.Id) + ".asi";
+
+    /// <summary>
+    /// In Liberio mode another mod's dinput8.dll goes to "plugins\&lt;mod&gt;.dll": Liberio does not look at DLLs in plugins, and a
+    /// file directly in plugins runs early, the way it ran beside AOT3.exe (Mod Loader README, "Add other mods").
+    /// </summary>
+    public static string ProxyPluginName(Mod mod) => "plugins/" + SafeName(mod.Id) + ".dll";
+
+    /// <summary>The folder of a mod under aot3mods\files (also its name in filemods.txt, where '#' and ':' mean something).</summary>
+    public static string FileModName(Mod mod) => SafeName(mod.Id, "#:");
+
+    private static string SafeName(string id, string alsoBad = "")
     {
-        var bad = Path.GetInvalidFileNameChars();
-        var name = new string(mod.Id.Select(c => bad.Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
-        return (name.Length == 0 ? "mod" : name) + ".asi";
+        var bad = Path.GetInvalidFileNameChars().Concat(alsoBad).ToHashSet();
+        var name = new string(id.Select(c => bad.Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
+        return name.Length == 0 ? "mod" : name;
+    }
+
+    /// <summary>
+    /// Liberio mode: an .asi in scripts\ or plugins\, and the files of the same mod beside it with the same name (its .ini),
+    /// go to plugins\asi.
+    /// </summary>
+    private static bool MovesToAsiFolder(Mod mod, string rel)
+    {
+        if (RelPath.Parent(rel) is not { } dir || !(dir.Equals("scripts", RelPath.Comparison) || dir.Equals("plugins", RelPath.Comparison))) return false;
+        if (rel.EndsWith(".asi", RelPath.Comparison)) return true;
+        var stem = Path.GetFileNameWithoutExtension(RelPath.FileName(rel));
+        return mod.Files.ContainsKey($"{dir}/{stem}.asi");
+    }
+
+    public const string FileModsDir = "aot3mods/files";
+    /// <summary>Second name of the Mod Loader that the game loads and Project Liberio does not look at (Liberio mode).</summary>
+    public const string LiberioEntry = "XAudio2_9.dll";
+
+    /// <summary>The file names Project Liberio 1.2.7 refuses beside AOT3.exe (Mod Loader's liberio_mode.py, PROXY_NAMES).</summary>
+    public static readonly string[] LiberioProxyNames =
+    [
+        "dinput8.dll", "dinput.dll", "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "dxgi.dll", "ddraw.dll", "dsound.dll",
+        "winmm.dll", "version.dll", "wininet.dll", "winhttp.dll", "xinput1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll",
+        "msacm32.dll", "msvfw32.dll", "binkw64.dll", "vorbisfile.dll",
+    ];
+
+    /// <summary>
+    /// What Project Liberio would refuse in a planned game folder: a proxy DLL name beside AOT3.exe, or an .asi file beside
+    /// it, in scripts or in plugins (it does not look into plugins\asi or plugins\dinput8).
+    /// </summary>
+    public static List<LiberioBlocker> LiberioBlockers(Dictionary<string, (Mod Mod, string Source)> planned)
+    {
+        var found = new List<LiberioBlocker>();
+        foreach (var (rel, (mod, _)) in planned.OrderBy(p => p.Key, RelPath.Comparer))
+        {
+            var dir = RelPath.Parent(rel) ?? "";
+            var name = RelPath.FileName(rel);
+            if (dir.Length == 0 && LiberioProxyNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                found.Add(new(rel, mod.DisplayName, $"{name} next to AOT3.exe"));
+            else if (name.EndsWith(".asi", RelPath.Comparison) && (dir.Length == 0 || dir.Equals("scripts", RelPath.Comparison) || dir.Equals("plugins", RelPath.Comparison)))
+                found.Add(new(rel, mod.DisplayName, dir.Length == 0
+                    ? "an .asi that must sit next to AOT3.exe (its mod looks for its files there)"
+                    : $"an .asi in {dir}"));
+        }
+        return found;
     }
 
     private readonly string _root;
@@ -64,6 +129,7 @@ public sealed class Deployer
     private readonly Action<string> _log;
 
     public bool UseHardLinks { get; set; } = true;
+    public LoaderOptions Options { get; set; } = LoaderOptions.Classic;
 
     /// <summary>Test hook: called after each step with the step name. Throw from it to simulate a crash.</summary>
     public Action<string>? Fault { get; set; }
@@ -80,34 +146,63 @@ public sealed class Deployer
 
     public Manifest CurrentManifest() => _store.LoadManifest();
 
-    /// <summary>Which file comes from which mod. Mods are given top first; the top one wins a conflict.</summary>
-    public static Dictionary<string, (Mod Mod, string Source)> Plan(IReadOnlyList<Mod> enabledTopFirst, List<Conflict>? conflicts = null, List<string>? notes = null)
+    /// <summary>
+    /// Which file comes from which mod. Mods are given top first; the top one wins a conflict. With the AOT3 Mod Loader among
+    /// them, <paramref name="options"/> decides where game files and other mods' code go (see <see cref="LoaderOptions"/>).
+    /// </summary>
+    public static Dictionary<string, (Mod Mod, string Source)> Plan(IReadOnlyList<Mod> enabledTopFirst, List<Conflict>? conflicts = null,
+        List<string>? notes = null, LoaderOptions? options = null)
     {
+        options ??= LoaderOptions.Classic;
         var desired = new Dictionary<string, (Mod, string)>(RelPath.Comparer);
+        // Keyed by the game file a mod changes, which is not the place it is put when the Mod Loader serves it.
         var providers = new Dictionary<string, List<Mod>>(RelPath.Comparer);
+        var winners = new Dictionary<string, Mod>(RelPath.Comparer);
         var loader = enabledTopFirst.FirstOrDefault(m => m.IsModLoader);
 
         for (var i = enabledTopFirst.Count - 1; i >= 0; i--)
         {
             var mod = enabledTopFirst[i];
+            var other = loader != null && mod != loader;
             foreach (var (rel, src) in mod.Files)
             {
                 var target = rel;
+                string? changes = null;
                 // The Mod Loader loads scripts\*.asi itself; a second ASI loader (version.dll) would load every .asi twice.
-                if (loader != null && mod != loader && rel.Equals(AsiLoader, RelPath.Comparison))
+                if (other && rel.Equals(AsiLoader, RelPath.Comparison))
                 {
-                    notes?.Add($"'{mod.DisplayName}': version.dll (an ASI loader) is skipped because '{loader.DisplayName}' already loads .asi files.");
+                    notes?.Add($"'{mod.DisplayName}': version.dll (an ASI loader) is skipped because '{loader!.DisplayName}' already loads .asi files.");
                     continue;
                 }
-                // The AOT3 Mod Loader owns dinput8.dll and runs another mod's dinput8.dll for it (see ProxyAsiName).
-                if (loader != null && mod != loader && rel.Equals(DInput8, RelPath.Comparison))
+                // Liberio mode: the Mod Loader runs as the game's XAudio2_9.dll, a name Project Liberio does not look at.
+                if (mod == loader && options.LiberioMode && rel.Equals(DInput8, RelPath.Comparison))
                 {
-                    target = ProxyAsiName(mod);
-                    notes?.Add($"'{mod.DisplayName}': its dinput8.dll is placed as '{target}' so that '{loader.DisplayName}' runs it next to the other mods.");
+                    target = LiberioEntry;
                 }
+                // The AOT3 Mod Loader owns dinput8.dll and runs another mod's dinput8.dll for it (see ProxyAsiName).
+                else if (other && rel.Equals(DInput8, RelPath.Comparison))
+                {
+                    target = options.LiberioMode ? ProxyPluginName(mod) : ProxyAsiName(mod);
+                    notes?.Add($"'{mod.DisplayName}': its dinput8.dll is placed as '{target}' so that '{loader!.DisplayName}' runs it next to the other mods.");
+                }
+                // Liberio mode: .asi files of scripts and plugins go to plugins\asi, which Mod Loader loads and Liberio does not look into.
+                // Their settings go with them (No-Intro reads AOT3-No-Intro.ini beside its .asi).
+                else if (other && options.LiberioMode && MovesToAsiFolder(mod, rel))
+                {
+                    target = "plugins/asi/" + RelPath.FileName(rel);
+                }
+                // File mods: the Mod Loader serves asset\ files from aot3mods\files\<mod> while the game runs; the game's own stay as they are.
+                else if (other && options.FileMods && RelPath.IsUnder(rel, "asset"))
+                {
+                    target = $"{FileModsDir}/{FileModName(mod)}/{rel}";
+                    // Two copies of one archive are merged entry by entry by the Mod Loader, so only whole files conflict.
+                    if (!rel.EndsWith(".arc", RelPath.Comparison)) changes = rel;
+                }
+                changes ??= target;
                 desired[target] = (mod, src);
-                if (!providers.TryGetValue(target, out var list)) providers[target] = list = [];
+                if (!providers.TryGetValue(changes, out var list)) providers[changes] = list = [];
                 if (!list.Contains(mod)) list.Add(mod);
+                winners[changes] = mod;
             }
         }
 
@@ -121,7 +216,7 @@ public sealed class Deployer
         {
             foreach (var (rel, mods) in providers.Where(p => p.Value.Count > 1))
             {
-                var winner = desired[rel].Item1;
+                var winner = winners[rel];
                 conflicts.Add(new Conflict
                 {
                     Rel = rel,
@@ -146,7 +241,7 @@ public sealed class Deployer
             if (report.RecoveredFromCrash)
                 report.Notes.Add("The previous run stopped in the middle of a step. That step was undone before applying.");
 
-            var desired = Plan(enabledTopFirst, report.Conflicts, report.Notes);
+            var desired = Plan(enabledTopFirst, report.Conflicts, report.Notes, Options);
             var manifest = _store.LoadManifest();
             if (manifest.Entries.Count > 0 && manifest.GameRoot != null &&
                 !string.Equals(Path.GetFullPath(manifest.GameRoot), _root, RelPath.Comparison))
@@ -157,10 +252,19 @@ public sealed class Deployer
             manifest.GameRoot = _root;
             var baseline = _store.LoadBaseline();
 
+            // A file the player edited that now goes to another place (Liberio mode moves an .asi's .ini) takes the edit along.
+            var carried = new Dictionary<(string ModId, string Source), byte[]>();
+
             // Phase 1: take out what is no longer wanted (or wanted from a different source).
             foreach (var e in manifest.Entries.ToList())
             {
                 var wanted = desired.TryGetValue(e.Rel, out var want);
+                if (!wanted && e.Editable && IsIntact(e) &&
+                    desired.Any(d => d.Value.Mod.Id.Equals(e.ModId, RelPath.Comparison) &&
+                                     string.Equals(Path.GetFullPath(d.Value.Source), Path.GetFullPath(e.Source), RelPath.Comparison)))
+                {
+                    carried[(e.ModId.ToLowerInvariant(), Path.GetFullPath(e.Source).ToLowerInvariant())] = File.ReadAllBytes(Full(e.Rel));
+                }
                 var keep = wanted && SameSource(e, want.Mod, want.Source);
                 var intact = IsIntact(e);
                 if (keep && intact) { report.Unchanged++; continue; }
@@ -199,7 +303,9 @@ public sealed class Deployer
                     report.Blocked.Add(new BlockedFile { Rel = rel, ModId = mod.Id, Reason = $"source file is missing: {src}" });
                     continue;
                 }
-                Deploy(manifest, baseline, rel, mod, src);
+                var edit = carried.GetValueOrDefault((mod.Id.ToLowerInvariant(), Path.GetFullPath(src).ToLowerInvariant()));
+                Deploy(manifest, baseline, rel, mod, src, edit);
+                if (edit != null) report.Notes.Add($"Your edited settings went along to '{rel}'.");
                 report.Deployed++;
             }
 
@@ -322,7 +428,8 @@ public sealed class Deployer
     private const int CheckpointEvery = 200;
     private int _stepsSinceSave;
 
-    private void Deploy(Manifest m, Baseline baseline, string rel, Mod mod, string src)
+    /// <summary><paramref name="playerEdit"/>: the player's own version of this file from its old place, written instead of the mod's.</summary>
+    private void Deploy(Manifest m, Baseline baseline, string rel, Mod mod, string src, byte[]? playerEdit = null)
     {
         var target = Full(rel);
         if (Directory.Exists(target)) throw new IOException($"'{rel}' is a folder in the game, a mod cannot replace it with a file.");
@@ -361,8 +468,17 @@ public sealed class Deployer
 
         var srcStamp = FileOps.Stamp(src);
         // A file the mod lets players edit is copied: a hard link would carry their edits back into the mods folder.
-        var editable = mod.PlayerEditable.Contains(rel);
-        var linked = FileOps.PlaceFile(src, target, UseHardLinks && !editable);
+        var editable = mod.PlayerEditable.Contains(rel) || playerEdit != null;
+        var linked = false;
+        if (playerEdit != null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllBytes(target, playerEdit);
+        }
+        else
+        {
+            linked = FileOps.PlaceFile(src, target, UseHardLinks && !editable);
+        }
         Fault?.Invoke("deploy:place");
         var dst = FileOps.Stamp(target);
 

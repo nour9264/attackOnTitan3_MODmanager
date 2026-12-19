@@ -18,9 +18,12 @@ USE
   (use Move Up / Move Down).
 - Apply (or Apply & Launch). Close the game first.
 - Restore Vanilla takes every mod out and puts all original files back.
-- Verify Vanilla checks that the original files the manager ever replaced are back and intact.
-- Full Verify reads every game data file and compares it with the original sizes and fingerprints
-  built into the manager (takes 10-30 minutes). Steam users also get a "Verify with Steam" button.
+- Verify Game compares every game data file with the original sizes and fingerprints built into the
+  manager and lists mod code left in the game. The first check reads the whole game (10-30 minutes),
+  later ones only re-read files that changed. Logs and settings mods wrote are listed but harmless.
+  DLC or language files you added yourself are asked about once and then checked like the rest.
+  Steam users also get a "Verify with Steam" button.
+- Apply & Launch Liberio shows when Project Liberio is installed: Liberio Mode on, Apply, start Liberio.
 
 HOW IT KEEPS THE GAME SAFE
 --------------------------
@@ -54,7 +57,16 @@ title shows its state (grey not installed, amber turned off / press Apply, green
 Use the NORMAL download of a dinput8.dll mod: the manager places its dinput8.dll as
 "<mod name>.asi" next to AOT3.exe and the Mod Loader runs it, so Titan Shift, Stutter Reduction,
 Combat Uniform and others work together. A second ASI loader (version.dll) is skipped so .asi mods
-do not load twice. Settings > Mod Loader: turn it off, update it, or remove it.
+do not load twice. The Mod Loader tab: turn it off, update it, or remove it.
+- File mods (Mod Loader 1.0.25): movies, texts and other asset files of your mods go to
+  aot3mods\files\<mod> and the Mod Loader serves them while the game runs, so the game's own files
+  are never moved. The manager writes aot3mods\files\filemods.txt in its own order (top wins).
+  Turn it off on the Mod Loader tab to replace the game's files the old way.
+- Liberio Mode: Project Liberio refuses to start next to a dinput8.dll or an .asi file. With Liberio
+  Mode on, Apply puts the Mod Loader in as XAudio2_9.dll, other mods' dinput8.dll into plugins and
+  .asi files into plugins\asi. Mods whose .asi must sit next to AOT3.exe are named as blockers.
+- The Mod Loader tab shows every plugin the loader found at the last game start (running, off,
+  failed, crashed), the file mods it served, crash dumps, and a few of its own settings.
 - Mods that need other mods (Menu Creation and AI Companions need the Mod Loader) are flagged when
   their requirement is not ticked or not installed.
 - After a game start, each mod shows whether the Mod Loader loaded its plugin, or why it failed

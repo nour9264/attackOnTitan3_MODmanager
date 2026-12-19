@@ -9,9 +9,9 @@ public static class KnownMods
     private static readonly Dictionary<int, string> Notes = new()
     {
         [5] = "THAIMOD uses the Italian language slot and replaces root.rdb/root.rdx. Do not combine it with other translations.",
-        [13] = "Mod Loader: while it is ticked, other mods' dinput8.dll are placed as '<mod>.asi' and it runs them all. Settings and logs it writes next to AOT3.exe are yours and are left alone.",
+        [13] = "Mod Loader: other mods' dinput8.dll are placed as '<mod>.asi' (in Liberio mode plugins\\<mod>.dll) and it runs them all, and it serves game file mods from aot3mods\\files. Ctrl+F10 in the game opens its window. Settings and logs it writes next to AOT3.exe are yours and are left alone.",
         [16] = "Anime Names replaces data4.arc. It does not combine with the PT-BR translations (they patch data4.arc too).",
-        [17] = "Without the Mod Loader, only one dinput8.dll mod can be on at a time. With it ticked, they work together.",
+        [17] = "Only version 1.0 works next to the Mod Loader (1.0.22 or newer runs its patch for it, only for the game build it was made for). Without the Mod Loader, only one dinput8.dll mod can be on at a time.",
         [24] = "Without the Mod Loader, only one dinput8.dll mod can be on at a time. With it ticked, they work together.",
         [26] = "Before removing: switch back to the Scout uniform and save, otherwise the outfit menu can break.",
     };
@@ -62,6 +62,23 @@ public static class KnownMods
         [14] = [new() { NexusId = ModLoaderId, Name = "Mod Loader" }],
         [15] = [new() { NexusId = ModLoaderId, Name = "Mod Loader" }, new() { NexusId = 14, Name = "Menu Creation" }],
     };
+
+    /// <summary>Mods that use the Mod Loader's AOT3 Hook (key injection, play in the background): AI Companions, Menu Creation.</summary>
+    public static bool NeedsAot3Hook(Mod mod) => mod.Meta.NexusId is 14 or 15;
+
+    /// <summary>Titan Shift hooks the DirectInput keyboard; with AOT3 Hook on as well the game crashes (stack overflow).</summary>
+    public static bool ClashesWithAot3Hook(Mod mod) =>
+        mod.Meta.NexusId == 24 || mod.Files.Keys.Any(f => RelPath.IsUnder(f, "TitanShift"));
+
+    /// <summary>
+    /// The performance mods that change the same part of the game (streaming, thread pool, frame pacing). The Mod Loader warns
+    /// when two of them are there: together they can stutter or crash. (Mod Loader docs, "Other mods", December 2026.)
+    /// </summary>
+    public static bool IsPerformanceMod(Mod mod) =>
+        mod.Meta.NexusId == 17 ||
+        mod.Files.Keys.Any(f => RelPath.FileName(f) is var n &&
+            (n.Equals("StreamingBudget.dll", RelPath.Comparison) || n.Equals("aot3_linux_port.dll", RelPath.Comparison) ||
+             n.Equals("AOT3VRAMFix.exe", RelPath.Comparison)));
 
     public static IReadOnlyList<Requirement> RequiresFor(Mod mod) =>
         mod.Meta.NexusId is { } id && Requires.TryGetValue(id, out var r) ? r : [];

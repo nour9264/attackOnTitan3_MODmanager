@@ -54,6 +54,8 @@ public static class FileOps
         return Convert.ToHexStringLower(md5.Hash!);
     }
 
+    public static string Md5Text(string text) => Convert.ToHexStringLower(MD5.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+
     /// <summary>Deletes a file even if it is marked read-only. Missing file is fine.</summary>
     public static void DeleteFile(string path)
     {

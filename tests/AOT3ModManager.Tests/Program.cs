@@ -17,6 +17,7 @@ t.Run("Mod Loader present: normal dinput8.dll mods run side by side as <mod>.asi
 t.Run("Python __pycache__ folders go with their mod", Tests.PythonCaches);
 t.Run("the Mod Loader download is found in Downloads", Tests.FindModLoaderZip);
 t.Run("mod settings: gear finds the .ini, edits in place, edits are kept", Tests.ModSettings);
+t.Run("mod settings: dropdowns described in a mod's own .ini", Tests.IniDropdowns);
 t.Run("built-in Mod Loader: lives in _system, goes in with the mods, adopted when dropped", Tests.BuiltInModLoader);
 t.Run("requirements: AI Companions needs Mod Loader + Menu Creation", Tests.Requires);
 t.Run("Mod Loader status.json is matched to mods", Tests.LoaderStatus);
@@ -33,6 +34,13 @@ t.Run("3,000-file mod: fast apply, crash mid-undeploy recovers", Tests.BigMod);
 t.Run("Mod Loader present: version.dll ASI loader skipped", Tests.ModLoaderSkipsAsiLoader);
 t.Run("Nexus info: real names, file-based update check, user edits kept", Tests.NexusInfo);
 t.Run("installing a newer download updates the mod in place", Tests.UpdateInPlace);
+t.Run("presets: save, load over a changed list, replace, delete", Tests.Presets);
+t.Run("Mod Loader 1.0.25 file mods: asset files served from aot3mods/files, game untouched", Tests.FileMods);
+t.Run("Liberio mode: loader as XAudio2_9.dll, nothing Liberio refuses", Tests.LiberioMode);
+t.Run("Mod Loader 1.0.25 status files are read", Tests.LoaderStatus125);
+t.Run("keys: hotkeys.json, player's choice, .ini keys, clashes", Tests.Keys);
+t.Run("Project Liberio is found through its own settings", Tests.LiberioDetect);
+t.Run("crash reports: Liberio records and Mod Loader minidumps name the file", Tests.Crashes);
 if (Environment.GetEnvironmentVariable("AOT3_REAL_INDEX") is { } realIndex && Environment.GetEnvironmentVariable("AOT3_REAL_MODS") is { } realMods)
     t.Run("REAL: your downloaded mods against your real game file list", () => Tests.RealMods(realIndex, realMods));
 return t.Finish();
@@ -324,6 +332,293 @@ static class Tests
 
         Assert.True(ctx.CreateDeployer().Apply([]).Success, "restore");
         Assert.Eq(s.Snapshot(), vanilla, "vanilla");
+    }
+
+    public static void Presets()
+    {
+        using var s = new Sandbox();
+        var ctx = new ManagerContext(s.Manager);
+        var a = s.InstallMod("A", ("A/PM05_00.webm", 100));
+        var b = s.InstallMod("B", ("B/PM01_00.webm", 100));
+        var c = s.InstallMod("C", ("C/PM99_99.webm", 100));
+        string Order() => string.Join(",", ctx.LoadMods().Select(m => m.Id));
+        string Ticked() => string.Join(",", ctx.LoadMods().Where(m => ctx.EnabledIds().Contains(m.Id)).Select(m => m.Id));
+
+        ctx.SaveList([(c.Id, true), (a.Id, false), (b.Id, true)]);
+        ctx.SavePreset("  Story run ");
+        Assert.True(File.Exists(ctx.PresetsPath), "presets.json written next to mods.json");
+        Assert.Eq(ctx.LoadPresets().Presets.Single().Name, "Story run", "name trimmed");
+
+        // The list changes, a mod is removed and a new one installed; loading puts the preset's order and ticks back.
+        ctx.SaveList([(a.Id, true), (b.Id, false), (c.Id, false)]);
+        Assert.True(ctx.DeleteMod(b) == null, "remove B");
+        var d = s.InstallMod("D", ("D/PM05_00.webm", 100));
+        ctx.LoadMods();
+        var missing = ctx.LoadPreset("story RUN");
+        Assert.Eq(string.Join(",", missing!), b.Id, "removed mod reported");
+        Assert.Eq(Order(), $"{c.Id},{a.Id},{d.Id}", "preset order, new mod at the bottom");
+        Assert.Eq(Ticked(), c.Id, "preset ticks, new mod unticked");
+        Assert.Eq(ctx.LoadPreset("nope"), null, "unknown preset");
+
+        // Saving under the same name replaces it; delete removes it.
+        ctx.SaveList([(d.Id, true), (a.Id, true), (c.Id, false)]);
+        ctx.SavePreset("Story Run");
+        ctx.SavePreset("Empty");
+        Assert.Eq(ctx.LoadPresets().Presets.Count, 2, "replaced, not added");
+        ctx.SaveList([(a.Id, false), (c.Id, false), (d.Id, false)]);
+        ctx.LoadPreset("Story Run");
+        Assert.Eq(Order(), $"{d.Id},{a.Id},{c.Id}", "replaced preset order");
+        Assert.Eq(Ticked(), $"{d.Id},{a.Id}", "replaced preset ticks");
+        ctx.DeletePreset("story run");
+        Assert.Eq(string.Join(",", ctx.LoadPresets().Presets.Select(p => p.Name)), "Empty", "deleted");
+    }
+
+    /// <summary>The built-in Mod Loader, installed from a small fake of the 1.0.25 download.</summary>
+    static Mod FakeLoader(Sandbox s, ManagerContext ctx)
+    {
+        var src = Path.Combine(s.Downloads, "ml-" + Guid.NewGuid().ToString("N")[..6]);
+        foreach (var (p, size) in new[] { ("dinput8.dll", 900), ("plugins/aot3_hook.dll", 100), ("plugins/aot3_launcher.dll", 90),
+                     ("aot3mods/mods/aot3-modloader/dinput8.dll", 900), ("aot3mods/mods/aot3-modloader/README.md", 5) })
+            Sandbox.Write(src, p, size, "loader" + p);
+        var zip = Path.Combine(s.Downloads, "Mod Loader 13 1.0.25 2026-12-19T07-39Z A0xD9g7V1.zip");
+        System.IO.Compression.ZipFile.CreateFromDirectory(src, zip);
+        return ctx.InstallModLoader(zip, [new ZipExtractor()])!;
+    }
+
+    public static void FileMods()
+    {
+        using var s = new Sandbox();
+        var vanilla = s.Snapshot();
+        var ctx = new ManagerContext(s.Manager);
+        FakeLoader(s, ctx);
+        var opening = s.InstallMod("Opening", ("asset/mr/PM05_00.webm", 300));
+        var names = s.InstallMod("Anime Names", ("asset/archive/data4.arc", 400), ("asset/mr/PM05_00.webm", 310));
+        var newStyle = s.InstallMod("Thai", ("aot3mods/files/Thai Text/asset/fdata/release/root.rdb", 50));
+        ctx.SaveList([(opening.Id, true), (names.Id, true), (newStyle.Id, true)]);
+        var mods = ctx.LoadMods();
+        var effective = ctx.WithModLoader(mods);
+
+        var rep = ctx.CreateDeployer().Apply(effective);
+        Assert.True(rep.Success, string.Join(";", rep.Errors));
+        Assert.Eq(new FileInfo(Path.Combine(s.Game, "asset", "mr", "PM05_00.webm")).Length, 9000L, "the game's own movie is not touched");
+        Assert.True(File.Exists(Path.Combine(s.Game, "aot3mods", "files", "Opening", "asset", "mr", "PM05_00.webm")), "served from aot3mods/files/<mod>");
+        Assert.True(File.Exists(Path.Combine(s.Game, "aot3mods", "files", "Anime Names", "asset", "archive", "data4.arc")), "archive copy served too");
+        Assert.Eq(s.Store().LoadBaseline().Files.Count, 0, "no original file was backed up");
+
+        // filemods.txt: lowest priority first (a later line wins there), the top of the manager's list last
+        var order = File.ReadAllLines(Path.Combine(s.Game, "aot3mods", "files", "filemods.txt")).Where(l => !l.StartsWith('#')).ToList();
+        // (a download laid out for aot3mods\files is mapped to its asset paths like any other, and served under the mod's own name)
+        Assert.Eq(string.Join("|", order), "Thai : 1|Anime Names : 1|Opening : 1", "filemods.txt order");
+        // Same movie in two mods: the top one wins, reported on the game file. The archive is merged by the loader: no conflict.
+        Assert.Eq(rep.Conflicts.Single().Rel, "asset/mr/PM05_00.webm", "whole-file conflict on the game path");
+        Assert.Eq(rep.Conflicts.Single().Winner, opening.DisplayName, "top wins");
+        Assert.True(!ctx.HasPendingChanges(effective), "nothing pending after Apply");
+
+        // New order: a new filemods.txt goes in, the rest stays
+        ctx.SaveList([(names.Id, true), (opening.Id, true), (newStyle.Id, true)]);
+        effective = ctx.WithModLoader(ctx.LoadMods());
+        Assert.True(ctx.HasPendingChanges(effective), "reorder is pending");
+        rep = ctx.CreateDeployer().Apply(effective);
+        Assert.True(rep.Success && rep.Deployed == 1 && rep.Removed == 1, "only filemods.txt is replaced");
+        Assert.True(File.ReadAllText(Path.Combine(s.Game, "aot3mods", "files", "filemods.txt")).TrimEnd().EndsWith("Anime Names : 1"), "new top last");
+
+        // Turned off: back to replacing the game's files (with backups)
+        ctx.Settings.ServeFileMods = false;
+        rep = ctx.CreateDeployer().Apply(ctx.WithModLoader(ctx.LoadMods()));
+        Assert.True(rep.Success && !Directory.Exists(Path.Combine(s.Game, "aot3mods", "files", "Opening")), "classic install");
+        Assert.Eq(new FileInfo(Path.Combine(s.Game, "asset", "mr", "PM05_00.webm")).Length, 310L, "game file replaced");
+
+        Assert.True(ctx.CreateDeployer().Apply([]).Success, "restore");
+        Assert.Eq(s.Snapshot(), vanilla, "vanilla");
+    }
+
+    public static void LiberioMode()
+    {
+        using var s = new Sandbox();
+        var vanilla = s.Snapshot();
+        var ctx = new ManagerContext(s.Manager);
+        FakeLoader(s, ctx);
+        ctx.Settings.LiberioMode = true;
+        var titan = s.InstallMod("Titan Shift", ("dinput8.dll", 520), ("TitanShift/pace.bin", 10));
+        var asi = s.InstallMod("No-Intro", ("scripts/AOT3-No-Intro.asi", 40), ("scripts/AOT3-No-Intro.ini", 4));
+        var plug = s.InstallMod("Shift Asi", ("plugins/TitanShift.asi", 30));
+        ctx.SaveList([(titan.Id, true), (asi.Id, true), (plug.Id, true)]);
+        var effective = ctx.WithModLoader(ctx.LoadMods());
+
+        var rep = ctx.CreateDeployer().Apply(effective);
+        Assert.True(rep.Success, string.Join(";", rep.Errors));
+        Assert.True(!File.Exists(Path.Combine(s.Game, "dinput8.dll")), "no dinput8.dll beside the exe");
+        Assert.Eq(new FileInfo(Path.Combine(s.Game, Deployer.LiberioEntry)).Length, 900L, "the loader is XAudio2_9.dll");
+        Assert.Eq(new FileInfo(Path.Combine(s.Game, "plugins", "Titan Shift.dll")).Length, 520L, "other dinput8 runs from plugins");
+        Assert.True(File.Exists(Path.Combine(s.Game, "plugins", "asi", "AOT3-No-Intro.asi")) && File.Exists(Path.Combine(s.Game, "plugins", "asi", "TitanShift.asi")),
+            ".asi files in plugins/asi");
+        Assert.True(!Directory.EnumerateFiles(s.Game, "*.asi").Any() && !File.Exists(Path.Combine(s.Game, "scripts", "AOT3-No-Intro.asi")), "no .asi where Liberio looks");
+        var planned = Deployer.Plan(effective, options: ctx.LoaderOptions);
+        Assert.Eq(Deployer.LiberioBlockers(planned).Count, 0, "Liberio has nothing to refuse");
+
+        // No-Intro reads its .ini beside its .asi: it goes along, the settings window edits it there, and the edit survives moving back
+        Assert.True(File.Exists(Path.Combine(s.Game, "plugins", "asi", "AOT3-No-Intro.ini")), ".ini beside the moved .asi");
+        var ini = ModConfig.Find(ctx.LoadMods().Single(m => m.Id == asi.Id), s.Game, s.Store().LoadManifest()).Single();
+        Assert.Eq(ini.Rel, "plugins/asi/AOT3-No-Intro.ini", "the gear edits the file where the game reads it");
+        var doc = IniDocument.Load(ini.FullPath); // saved the way the settings window saves (a new file, never through the hard link)
+        doc.Set("NoIntro", "SkipOpeningMovie", "0");
+        doc.Save(ini.FullPath);
+        ctx.AcceptPlayerEdit(ini.Rel);
+
+        // A mod whose .asi must sit beside AOT3.exe is named as a blocker; classic mode would be blocked by dinput8.dll itself
+        var fp = s.InstallMod("First Person", ("AoT3FirstPerson.asi", 20));
+        Assert.Eq(Deployer.LiberioBlockers(Deployer.Plan([.. effective, fp], options: ctx.LoaderOptions)).Single().Rel, "AoT3FirstPerson.asi", "root .asi blocks");
+        Assert.True(Deployer.LiberioBlockers(Deployer.Plan(effective)).Any(b => b.Rel == "dinput8.dll"), "classic: dinput8.dll blocks");
+
+        // Off again: the next Apply moves everything back to the classic places
+        ctx.Settings.LiberioMode = false;
+        Assert.True(ctx.CreateDeployer().Apply(ctx.WithModLoader(ctx.LoadMods())).Success, "classic again");
+        Assert.True(File.Exists(Path.Combine(s.Game, "dinput8.dll")) && !File.Exists(Path.Combine(s.Game, Deployer.LiberioEntry)), "dinput8.dll is back");
+        Assert.True(File.ReadAllText(Path.Combine(s.Game, "scripts", "AOT3-No-Intro.ini")).Contains("SkipOpeningMovie=0"), "the player's .ini edit moved back with it");
+        Assert.True(!File.ReadAllText(asi.Files["scripts/AOT3-No-Intro.ini"]).Contains("SkipOpeningMovie"), "the mod's own copy untouched");
+        Assert.True(ctx.CreateDeployer().Apply([]).Success, "restore");
+        Assert.Eq(s.Snapshot(), vanilla, "vanilla");
+    }
+
+    public static void LoaderStatus125()
+    {
+        using var s = new Sandbox();
+        File.WriteAllText(Path.Combine(s.Game, ModLoaderStatus.FileName), """
+            {"loader": "AOT3 Mod Loader", "version": 1, "written": "2026-12-19T02:50:04", "entry": "XAudio2_9.dll", "phase": "done",
+             "settings": "defaults", "crash_dumps": true, "plugins": [
+              {"file": "plugins\\Stutter.dll", "kind": "dinput8-proxy", "state": "loaded", "error": 0, "mode": "early", "crashed": false, "effect": "refused", "note": ""},
+              {"file": "plugins\\aot3_hook.dll", "kind": "early", "state": "off", "error": 0, "crashed": false, "effect": "", "note": "switched off in load_order.txt"},
+              {"file": "plugins\\Bad.dll", "kind": "plugin", "state": "loaded", "error": 0, "crashed": true, "effect": "", "note": ""}]}
+            """);
+        var st = ModLoaderStatus.Read(s.Game)!;
+        Assert.True(st.LiberioEntry && st.CrashDumps, "entry and crash dumps");
+        Assert.True(st.Plugins[0].Loaded && st.Plugins[0].Mode == "early" && st.Plugins[0].Effect == "refused", "proxy mode and effect");
+        Assert.True(st.Plugins[1].Off && !st.Plugins[1].Failed, "off");
+        Assert.True(st.Plugins[2].Failed && !st.Plugins[2].Loaded, "crashed counts as failed");
+
+        File.WriteAllText(Path.Combine(s.Game, FileModsStatus.FileName), """
+            {"loader": "AOT3 Mod Loader", "what": "file mods", "version": 1, "written": "2026-12-19T03:00:00", "enabled": true, "active": true,
+             "hooked": ["CreateFileW"], "notes": [],
+             "mods": [{"name": "Opening", "on": true, "listed": true, "position": 1, "files": 1, "entry_lines": 0, "state": "ok", "note": ""}],
+             "overrides": [{"path": "asset\\mr\\PM05_00.webm", "mod": "Opening", "kind": "replace", "source": "x", "entries": 0, "target": "y", "served": true}],
+             "archives": [],
+             "conflicts": [{"kind": "file", "what": "asset\\mr\\PM05_00.webm", "count": 1, "first": "", "mods": ["Opening", "Other"], "winner": "Opening"}]}
+            """);
+        var fm = FileModsStatus.Read(s.Game)!;
+        Assert.True(fm.Enabled && fm.Active && fm.Mods.Single().Name == "Opening" && fm.Overrides == 1 && fm.Served == 1, "file mods status");
+        Assert.Eq(fm.Conflicts.Single().Winner, "Opening", "conflict winner");
+    }
+
+    public static void Keys()
+    {
+        Assert.Eq(Hotkeys.KeyText("0x74"), "F5", "Windows key code");
+        Assert.Eq(Hotkeys.KeyText("ctrl+shift+c"), "Ctrl+Shift+C", "combination");
+        Assert.Eq(Hotkeys.KeyText("7", keysSection: true), "F7", "Scout Travel number");
+        Assert.Eq(Hotkeys.KeyText("0"), null, "a switch is not a key");
+        Assert.Eq(Hotkeys.KeyText("Hyper+F1"), null, "unknown modifier");
+
+        using var s = new Sandbox();
+        var data = Path.Combine(s.Dir, "AOT3Mods");
+        Directory.CreateDirectory(data);
+        var menu = s.InstallMod("Menu Creation", ("aot3mods/mods/aot3-settings/hotkeys.json", 1));
+        File.WriteAllText(menu.Files["aot3mods/mods/aot3-settings/hotkeys.json"], """
+            {"mod": "aot3-settings", "title": "Menu Creation", "actions": [
+              {"id": "quick", "label": "In game menu", "default": "F9", "pad": "DpadLeft"},
+              {"id": "other", "label": "Pad only", "default": "", "pad": "X"}]}
+            """);
+        var dodge = s.InstallMod("Autododge", ("AutoDodge.asi", 10));
+        // Auto Just-Dodge writes its .ini in UTF-16 (Windows' own .ini functions)
+        File.WriteAllText(Path.Combine(s.Game, "AutoDodge.ini"), "[AutoDodge]\r\nEnableLog=1\r\nToggleKey=0x78\r\n", System.Text.Encoding.Unicode);
+        var titan = s.InstallMod("Titan Shift", ("plugins/TitanShift.asi", 10), ("TitanShift/x.bin", 1));
+        titan.Meta.NexusId = 24; // the settings window's description of its keys comes along
+        Directory.CreateDirectory(Path.Combine(s.Game, "TitanShift"));
+        File.WriteAllText(Path.Combine(s.Game, "TitanShift", "TitanShift.ini"), "[TitanShift]\nKeyTransform=F10\nKeyNext=F11\nKeySounds=0\n");
+
+        var keys = Hotkeys.Collect([menu, dodge, titan], s.Game, new Manifest(), data);
+        Assert.Eq(string.Join(",", keys.Select(k => k.Key)), "F9,F9,F10,F11", "keys in F order");
+        Assert.True(keys.Where(k => k.Key == "F9").All(k => k.Clash != null), "Auto Dodge's F9 and the menu's F9 clash");
+        Assert.True(keys.Single(k => k.Key == "F10").Action.Contains("transform") && keys.Single(k => k.Key == "F10").Clash == null, "Titan Shift key described");
+
+        // The player moved the menu to F6 in the Mod Loader window: no clash any more
+        File.WriteAllText(Path.Combine(data, "hotkeys.json"), """{"version": 1, "bindings": {"aot3-settings": {"quick": {"key": "F6"}}}}""");
+        keys = Hotkeys.Collect([menu, dodge, titan], s.Game, new Manifest(), data);
+        Assert.True(keys.Single(k => k.Key == "F6").Source.Contains("your choice") && keys.All(k => k.Clash == null), "player's own key");
+    }
+
+    public static void LiberioDetect()
+    {
+        using var s = new Sandbox();
+        var local = Path.Combine(s.Dir, "local");
+        Assert.Eq(LiberioInstall.Detect(local), null, "not installed");
+        var install = Path.Combine(s.Dir, "Programs", "Liberio");
+        Sandbox.Write(install, "Games/aot3/A.O.T. 3 - Liberio Edition.exe", 10, "exe");
+        File.WriteAllText(Path.Combine(install, "install.json"), """{"Version": "1.2.8", "Releases": {"aot3": {"Version": "0.1.8"}}}""");
+        Directory.CreateDirectory(Path.Combine(local, "LiberioLauncher"));
+        File.WriteAllText(Path.Combine(local, "LiberioLauncher", "editions.json"),
+            System.Text.Json.JsonSerializer.Serialize(new { InstallRoot = install, Games = new { aot3 = new { GameDirectory = s.Game + "\\", Enabled = true } } }));
+        var l = LiberioInstall.Detect(local)!;
+        Assert.True(l.CanStart && l.Uses(s.Game) && l.Version == "1.2.8" && l.EditionVersion == "0.1.8", "found, set to this game folder");
+        Assert.True(!l.Uses(s.Manager), "another folder");
+
+        // The edition was uninstalled in Liberio (Liberio 1.2.9 lets you): Liberio itself opens instead
+        File.Delete(l.EditionExe);
+        Sandbox.Write(install, "Liberio.exe", 10, "launcher");
+        l = LiberioInstall.Detect(local)!;
+        Assert.True(l.CanStart && !l.EditionInstalled && l.StartExe == l.LauncherExe, "launcher without the edition");
+    }
+
+    public static void Crashes()
+    {
+        using var s = new Sandbox();
+        var local = Path.Combine(s.Dir, "local");
+        var records = Path.Combine(local, "LiberioLauncher", "Games", "aot3");
+        Directory.CreateDirectory(records);
+        File.WriteAllText(Path.Combine(records, "crash-20261219-154924-18736.txt"), """
+            Liberio crash record
+            module: A.O.T. 3 - Liberio Edition gameplay module
+            time: 2026-12-19 15:49:24
+            exception: access violation (c0000005) at Titan Shift.dll+1d2b1
+            stack (return addresses in loaded modules):
+               0  [rsp+000] Titan Shift.dll+1a5e5
+               4  [rsp+0f0] AOT3.exe+11571aa
+              15  [rsp+4c0] Liberio.Aot3.Gameplay.dll+25153
+            last steps (milliseconds before the crash):
+                13656  the Paths are loaded
+            """);
+
+        // A minidump as Windows writes it: header, stream directory, exception, modules, the crashing thread and its stack.
+        var dumps = Path.Combine(s.Game, "aot3mods", "crashdumps");
+        Directory.CreateDirectory(dumps);
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        (ulong Base, uint Size, string Path)[] modules = [(0x140000000, 0x1000000, @"D:\Game\AOT3.exe"), (0x7ff600000000, 0x100000, @"D:\Game\Titan Shift.asi"),
+                                                         (0x7ffa00000000, 0x200000, @"C:\Windows\System32\imm32.dll")];
+        const uint dir = 32, exc = dir + 36, mods = exc + 168, names = mods + 4 + 3 * 108, threads = names + 200, stack = threads + 4 + 48;
+        w.Write(0x504D444Du); w.Write(0xA793u); w.Write(3u); w.Write(dir); w.Write(0u); w.Write(1797643153u); w.Write(0ul);
+        w.Write(6u); w.Write(168u); w.Write(exc);
+        w.Write(4u); w.Write(4u + 3 * 108); w.Write(mods);
+        w.Write(3u); w.Write(52u); w.Write(threads);
+        w.Write(7u); w.Write(0u); w.Write(0xC0000005u); w.Write(0u); w.Write(0ul); w.Write(0x140001234ul); w.Write(new byte[168 - 32]);
+        w.Write(3u);
+        var nameAt = names;
+        foreach (var (b, size, path) in modules)
+        {
+            w.Write(b); w.Write(size); w.Write(0u); w.Write(0u); w.Write(nameAt); w.Write(new byte[108 - 24]);
+            nameAt += 4 + (uint)path.Length * 2;
+        }
+        foreach (var (_, _, path) in modules) { w.Write((uint)path.Length * 2); w.Write(System.Text.Encoding.Unicode.GetBytes(path)); }
+        w.Write(new byte[threads - ms.Position]);
+        w.Write(1u); w.Write(7u); w.Write(0u); w.Write(0u); w.Write(0u); w.Write(0ul); w.Write(0ul); w.Write(16u); w.Write(stack); w.Write(0ul);
+        w.Write(0x7ffa00000100ul); w.Write(0x7ff600000500ul);
+        File.WriteAllBytes(Path.Combine(dumps, "crash_2026_12_19_02_26_32.dmp"), ms.ToArray());
+
+        var crashes = CrashReports.Read(s.Game, local);
+        var lib = crashes.Single(c => c.Source == "Liberio");
+        Assert.True(lib.Culprit == "Titan Shift.dll" && lib.Offset == "1d2b1" && lib.LastStep == "the Paths are loaded", "Liberio record: in Titan Shift");
+        Assert.Eq(string.Join(",", lib.StackModules), "Liberio.Aot3.Gameplay.dll", "Liberio on the stack, the game left out");
+        var dmp = crashes.Single(c => c.Source == "Mod Loader");
+        Assert.True(dmp.Exception == "access violation" && dmp.Module == "AOT3.exe" && dmp.Offset == "1234" && dmp.Culprit == null, "dump: in the game's code");
+        Assert.Eq(string.Join(",", dmp.StackModules), "Titan Shift.asi", "dump: the mod on the stack is a suspect, Windows is left out");
     }
 
     public static void NexusInfo()
@@ -627,6 +922,16 @@ static class Tests
         Assert.Eq(new FileInfo(Path.Combine(s.Game, "dinput8.dll")).Length, 900L, "dinput8.dll is the loader");
         Assert.True(File.Exists(Path.Combine(s.Game, Deployer.ProxyAsiName(titan))) && File.Exists(Path.Combine(s.Game, Deployer.ProxyAsiName(combat))), "both mods as .asi");
 
+        // No mod needs AOT3 Hook (it crashes together with Titan Shift): the loader's load_order.txt switches it off
+        var order = Path.Combine(s.Game, "plugins", "load_order.txt");
+        Assert.True(File.Exists(order) && File.ReadAllText(order).Contains("-aot3_hook.dll"), "AOT3 Hook switched off");
+        Assert.True(ctx.CreateDeployer().Apply(ctx.WithModLoader(listed)) is { Success: true, Deployed: 0, Removed: 0 }, "second Apply changes nothing");
+        var ai = listed[0];
+        ai.Meta.NexusId = 15; // pretend AI Companions is ticked: it needs the hook
+        Assert.True(ctx.CreateDeployer().Apply(ctx.WithModLoader(listed)).Success && !File.Exists(order), "hook on for a mod that needs it");
+        ai.Meta.NexusId = null;
+        ctx.CreateDeployer().Apply(ctx.WithModLoader(listed));
+
         // Turned off: only one dinput8 mod again
         ctx.Settings.UseModLoader = false;
         Assert.True(!ctx.WithModLoader(listed).Contains(ctx.ModLoader!), "off = not applied");
@@ -691,6 +996,29 @@ static class Tests
         File.Delete(ini);
         ctx.CreateDeployer().Apply([]);
         Assert.Eq(s.Snapshot(), vanilla, "vanilla");
+    }
+
+    public static void IniDropdowns()
+    {
+        using var s = new Sandbox();
+        var ini = Path.Combine(s.Dir, "Some.ini");
+        File.WriteAllText(ini,
+            "[Swap]\r\n; Who you play.\r\n; choices: Off | Eren | Mikasa\r\nCharacter=Eren\r\n" +
+            "; Which look.\r\n; choices: Look 1 = 1 | Look 2 = 2\r\n; choices when Character = Eren: Long hair = 1 | Short hair = 2 | Season 4 = 3\r\n" +
+            "; CHOICES WHEN character=mikasa : Scarf=1\r\nLook=2\r\n; Write a log.\r\nLog=1\r\n");
+        var entries = IniDocument.Load(ini).Entries().ToList();
+
+        var character = entries.Single(e => e.Key == "Character");
+        Assert.Eq(character.Comment, "Who you play.", "choices line is not part of the explanation");
+        Assert.Eq(string.Join(",", character.Choices!.Items.Select(i => i.Label + "=" + i.Value)), "Off=Off,Eren=Eren,Mikasa=Mikasa", "plain entries");
+        Assert.True(character.Choices.DependsOn == null, "no parent");
+
+        var look = entries.Single(e => e.Key == "Look").Choices!;
+        Assert.Eq(look.DependsOn, "Character", "follows Character");
+        Assert.Eq(string.Join(",", look.For("eren").Select(i => i.Label + "=" + i.Value)), "Long hair=1,Short hair=2,Season 4=3", "entries for Eren (any case)");
+        Assert.Eq(string.Join(",", look.For("Mikasa").Select(i => i.Label)), "Scarf", "entries for Mikasa");
+        Assert.Eq(string.Join(",", look.For("Armin").Select(i => i.Label)), "Look 1,Look 2", "other values use the plain line");
+        Assert.True(entries.Single(e => e.Key == "Log").Choices == null, "no choices: a text box as before");
     }
 
     public static void FindModLoaderZip()
@@ -877,6 +1205,30 @@ static class Tests
         Assert.True(quick.IsVanilla && quick.Checked == 1, "quick vanilla after restore");
         full = VanillaVerifier.Full(s.Game, s.Store(), list, [s.Manager]);
         Assert.True(full.IsVanilla && full.Extra.Count == 0, "full vanilla after restore");
+
+        // Logs and settings mods wrote are harmless; mod code left behind is not vanilla
+        Sandbox.Write(s.Game, "plugins/aot3_launcher.log", 10, "log");
+        Sandbox.Write(s.Game, "aot3mods/crashdumps/crash.dmp", 10, "dmp");
+        full = VanillaVerifier.Full(s.Game, s.Store(), list, [s.Manager]);
+        Assert.True(full.IsVanilla && full.ModData.Count == 2 && full.Leftovers.Count == 0, "logs are not a failure");
+        Sandbox.Write(s.Game, "XAudio2_9.dll", 10, "loader");
+        Assert.True(VanillaVerifier.Full(s.Game, s.Store(), list, [s.Manager]) is { IsVanilla: false, Leftovers.Count: 1 }, "left loader is");
+        File.Delete(Path.Combine(s.Game, "XAudio2_9.dll"));
+
+        // DLC added by hand: reported once, then remembered and checked like the originals; the cache skips unchanged files
+        Sandbox.Write(s.Game, "asset/fdata/release/MountPoint_1/0x00daf4e4.fdata", 300, "dlc");
+        full = VanillaVerifier.Full(s.Game, s.Store(), list, [s.Manager]);
+        // (the German language file from above is unlisted too)
+        Assert.True(full.IsVanilla && full.Unlisted.Count == 2 && full.Unlisted.Contains("asset/fdata/release/MountPoint_1/0x00daf4e4.fdata"), "DLC reported as unlisted");
+        var known = VanillaVerifier.Fingerprint(s.Game, full.Unlisted);
+        var cache = s.Store().HashCache();
+        full = VanillaVerifier.Full(s.Game, s.Store(), list, [s.Manager], known: known, cache: cache);
+        Assert.True(full.IsVanilla && full.Unlisted.Count == 0 && full.Checked == list.Count + 2, "remembered DLC is checked");
+        Assert.True(File.Exists(Path.Combine(s.State, "hash-cache.json")), "fingerprints cached");
+        Sandbox.Write(s.Game, "asset/fdata/release/MountPoint_1/0x00daf4e4.fdata", 300, "changed dlc");
+        File.SetLastWriteTimeUtc(Path.Combine(s.Game, "asset/fdata/release/MountPoint_1/0x00daf4e4.fdata"), DateTime.UtcNow.AddMinutes(1));
+        full = VanillaVerifier.Full(s.Game, s.Store(), list, [s.Manager], known: known, cache: s.Store().HashCache());
+        Assert.True(full.Mismatched.Single().EndsWith("0x00daf4e4.fdata"), "a changed DLC file is found despite the cache");
     }
 
     public static void CopyMode()

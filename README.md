@@ -12,10 +12,13 @@ How each mod on Nexus is handled: [docs/NEXUS_MODS.md](docs/NEXUS_MODS.md).
 - **Install** a mod from its .zip / .rar / .7z (drag it onto the window). The manager works out where every file goes,
   also for downloads with an extra folder or "V1"/"V2" variants (Choose Variant...).
 - **Tick, order, Apply.** The mod at the top wins when two mods change the same file; conflicts are shown per mod.
-- **Restore Vanilla** takes every mod out and moves the original files back. **Verify Vanilla** and **Full Verify** check it.
+- **Restore Vanilla** takes every mod out and moves the original files back. **Verify Game** checks it.
 - **Mod settings** (gear button next to a mod): its .ini settings with a control and an explanation each (on/off,
   sliders with ranges, F1-F12 keys), Defaults and Apply. Written into the mod's own file, comments and order kept.
   Described for Titan Shift and No-Intro; any other mod's .ini shows with the comments its author wrote.
+  A mod can ask for dropdowns in its own .ini, in a comment line right above the key:
+  `; choices: Eren | Mikasa | Armin`, `; choices: On = 1 | Off = 0` (label = value written), and a second dropdown
+  that follows another key: `; choices when Character = Eren: Long hair = 1 | Short hair = 2`.
 - **dinput8.dll mods together** through the AOT3 Mod Loader (see below). A lamp under the title shows its state.
 - **Nexus**: real names, authors and descriptions, Check Updates (per downloaded file, not per page version), update
   in place (keeps the mod's place and tick), warnings for missing requirements (AI Companions needs Mod Loader and
@@ -47,8 +50,11 @@ src/AOT3ModManager.Core/   all logic, no UI (net10.0)
     Mods.cs                mod folders, install, update in place, variants
     Deployer.cs            apply / remove with backups, journal and crash recovery
     State.cs               manifest, journal, baseline
-    VanillaVerifier.cs     Verify Vanilla and Full Verify
-    Data/game-files.txt    size and MD5 of the original game files (Full Verify)
+    VanillaVerifier.cs     Verify Game (with a fingerprint cache and the player's own DLC files)
+    Data/game-files.txt    size and MD5 of the original game files (Verify Game)
+    Hotkeys.cs             every key of the mods, from hotkeys.json, .ini files and mod pages (Keys tab)
+    Liberio.cs             finds Project Liberio through its own settings (Liberio Mode, Apply & Launch Liberio)
+    Presets.cs             named setups of the mods list
     ModConfig.cs           mods' .ini settings files: finding them, editing them in place
     KnownMods.cs           what mod pages say (notes, requirements, described settings)
     NexusClient.cs         names, versions, requirements from the public Nexus API
@@ -75,9 +81,10 @@ MOD MANAGER\
 - Every step is appended to `journal.log` before it happens. After a crash, the next start finishes or undoes the step.
   The tests crash the deployer at every point and check the game comes back byte for byte.
 - A file changed outside the manager (game update, manual copy) is never touched without the player's say-so.
-- **Verify Vanilla** re-hashes every original the manager ever moved. **Full Verify** compares all game data files with
-  the built-in list in `Data/game-files.txt` (the game exe and Steam API files are not in it: they differ between copies;
-  Steam's own "Verify integrity" covers them) and lists leftovers of mods.
+- **Verify Game** compares all game data files with the built-in list in `Data/game-files.txt` and every original the
+  manager ever moved (the game exe and Steam API files are not in the list: they differ between copies; Steam's own
+  "Verify integrity" covers them), and lists leftovers of mods. `_state\hash-cache.json` keeps the fingerprints, so only
+  the first check reads the whole game; DLC files the player added are remembered in `_state\known-files.json`.
 
 ## dinput8.dll mods and the AOT3 Mod Loader
 
