@@ -80,6 +80,25 @@ public static class KnownMods
             (n.Equals("StreamingBudget.dll", RelPath.Comparison) || n.Equals("aot3_linux_port.dll", RelPath.Comparison) ||
              n.Equals("AOT3VRAMFix.exe", RelPath.Comparison)));
 
+    /// <summary>
+    /// Outfit Framework: builds the outfit packs into its own file mod (aot3mods\files\Outfit Framework A or B) while the game
+    /// runs, with its own root.rdb / root.rdx, the game's file index.
+    /// </summary>
+    public static bool IsOutfitFramework(Mod mod) => mod.Files.ContainsKey("plugins/outfit_framework.dll");
+    public const string OutfitFrameworkFolders = "Outfit Framework*";
+    /// <summary>The two folders its builder writes, taking turns. Nothing in them is the player's.</summary>
+    public static readonly string[] OutfitFrameworkBuilds = ["Outfit Framework A", "Outfit Framework B"];
+
+    /// <summary>
+    /// Ticked mods that bring their own root.rdb while Outfit Framework has outfits to build. There is one index: the framework
+    /// hands the game its own, made from the root.rdb in the game folder. As a file mod such a mod would be hidden by it; in the
+    /// game folder itself the framework builds the outfits on top of it, and both work.
+    /// </summary>
+    public static List<Mod> IndexModsUnderOutfitFramework(IReadOnlyList<Mod> enabled) =>
+        enabled.Any(IsOutfitFramework) && enabled.Any(m => m.Files.Keys.Any(f => RelPath.IsUnder(f, "aot3mods/outfits")))
+            ? enabled.Where(m => !IsOutfitFramework(m) && m.Files.ContainsKey(Deployer.GameIndexFile)).ToList()
+            : [];
+
     public static IReadOnlyList<Requirement> RequiresFor(Mod mod) =>
         mod.Meta.NexusId is { } id && Requires.TryGetValue(id, out var r) ? r : [];
 

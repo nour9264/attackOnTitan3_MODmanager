@@ -40,6 +40,9 @@ t.Run("Liberio mode: loader as XAudio2_9.dll, nothing Liberio refuses", Tests.Li
 t.Run("Mod Loader 1.0.25 status files are read", Tests.LoaderStatus125);
 t.Run("keys: hotkeys.json, player's choice, .ini keys, clashes", Tests.Keys);
 t.Run("Project Liberio is found through its own settings", Tests.LiberioDetect);
+t.Run("ASI loaders are skipped under any name next to the Mod Loader", Tests.AsiLoaderNames);
+t.Run("Outfit Framework: its filemods.txt lines survive, root.rdb clash named", Tests.OutfitFramework);
+t.Run("RivaTuner: a game excluded in its own profiles is noticed", Tests.RtssProfiles);
 t.Run("crash reports: Liberio records and Mod Loader minidumps name the file", Tests.Crashes);
 if (Environment.GetEnvironmentVariable("AOT3_REAL_INDEX") is { } realIndex && Environment.GetEnvironmentVariable("AOT3_REAL_MODS") is { } realMods)
     t.Run("REAL: your downloaded mods against your real game file list", () => Tests.RealMods(realIndex, realMods));
@@ -545,6 +548,21 @@ static class Tests
         Assert.True(keys.Single(k => k.Key == "F6").Source.Contains("your choice") && keys.All(k => k.Clash == null), "player's own key");
     }
 
+    public static void RtssProfiles()
+    {
+        using var s = new Sandbox();
+        var dir = Path.Combine(s.Dir, "Profiles");
+        Directory.CreateDirectory(dir);
+        Assert.True(!Rtss.IsExcluded(null) && !Rtss.IsExcluded(dir), "no profile: RTSS hooks every game");
+        File.WriteAllText(Path.Combine(dir, "Global"), "[OSD]\r\nEnableOSD\t\t= 1\r\n[Hooking]\r\nEnableHooking\t\t\t\t= 1\r\n");
+        Assert.True(!Rtss.IsExcluded(dir), "on for every program");
+        File.WriteAllText(Path.Combine(dir, "AOT3.exe.cfg"), "[Hooking]\r\nEnableHooking\t\t\t\t= 0\r\n");
+        Assert.True(Rtss.IsExcluded(dir), "off for the game only");
+        File.WriteAllText(Path.Combine(dir, "AOT3.exe.cfg"), "[Hooking]\r\nEnableHooking=1\r\n");
+        File.WriteAllText(Path.Combine(dir, "Global"), "[Hooking]\r\nEnableHooking=0\r\n");
+        Assert.True(!Rtss.IsExcluded(dir), "the game's own profile counts before the general one");
+    }
+
     public static void LiberioDetect()
     {
         using var s = new Sandbox();
@@ -564,7 +582,115 @@ static class Tests
         File.Delete(l.EditionExe);
         Sandbox.Write(install, "Liberio.exe", 10, "launcher");
         l = LiberioInstall.Detect(local)!;
-        Assert.True(l.CanStart && !l.EditionInstalled && l.StartExe == l.LauncherExe, "launcher without the edition");
+        Assert.True(l.CanStart && !l.EditionInstalled && !l.EditionRemoved && l.StartExe == l.LauncherExe, "launcher without the edition");
+
+        // Liberio still lists the edition, but its exe is gone: an antivirus took it away
+        File.WriteAllText(Path.Combine(install, "install.json"), """{"Version": "2.0.2", "Editions": ["aot3"], "Releases": {"aot3": {"Version": "0.1.13"}}}""");
+        l = LiberioInstall.Detect(local)!;
+        Assert.True(l.EditionRemoved && LaunchProblem.Removed(l.EditionExe).Contains(l.EditionExe), "removed edition noticed");
+        Sandbox.Write(install, "Games/aot3/A.O.T. 3 - Liberio Edition.exe", 10, "exe");
+        Assert.True(!LiberioInstall.Detect(local)!.EditionRemoved, "and fine once it is back");
+        Assert.True(LaunchProblem.IsAntivirus(new System.ComponentModel.Win32Exception(225)) && LaunchProblem.IsAntivirus(new System.ComponentModel.Win32Exception(226)) &&
+                    !LaunchProblem.IsAntivirus(new System.ComponentModel.Win32Exception(2)), "only the antivirus errors count");
+    }
+
+    /// <summary>A real DLL whose version info says Ultimate ASI Loader (this test's own Core.dll with its product name replaced).</summary>
+    static byte[] FakeAsiLoader()
+    {
+        var dll = File.ReadAllBytes(typeof(Mod).Assembly.Location);
+        byte[] from = System.Text.Encoding.Unicode.GetBytes("AOT3ModManager.Core"), to = System.Text.Encoding.Unicode.GetBytes("Ultimate-ASI-Loader");
+        for (var i = dll.AsSpan().IndexOf(from); i >= 0;)
+        {
+            to.CopyTo(dll, i);
+            var next = dll.AsSpan(i + 1).IndexOf(from);
+            i = next < 0 ? -1 : i + 1 + next;
+        }
+        return dll;
+    }
+
+    public static void AsiLoaderNames()
+    {
+        using var s = new Sandbox();
+        var ctx = new ManagerContext(s.Manager);
+        FakeLoader(s, ctx);
+        ctx.Settings.LiberioMode = true;
+        // Blood Enhanced: the ASI loader as winmm.dll. Another mod's real winmm.dll is code of its own and stays.
+        var blood = s.InstallMod("Blood Enhanced", ("winmm.dll", 100), ("scripts/Blood.asi", 40), ("scripts/Blood.ini", 4));
+        File.WriteAllBytes(blood.Files["winmm.dll"], FakeAsiLoader());
+        ctx.SaveList([(blood.Id, true)]);
+        var effective = ctx.WithModLoader(ctx.LoadMods());
+        Assert.Eq(Deployer.LiberioBlockers(Deployer.Plan(effective, options: ctx.LoaderOptions)).Count, 0, "nothing makes Liberio leave the mods out");
+        Assert.True(ctx.CreateDeployer().Apply(effective).Success, "apply");
+        Assert.True(!File.Exists(Path.Combine(s.Game, "winmm.dll")) && File.Exists(Path.Combine(s.Game, "plugins", "asi", "Blood.asi")) &&
+                    File.Exists(Path.Combine(s.Game, "plugins", "asi", "Blood.ini")), "the .asi goes in without its loader");
+        Assert.True(Deployer.Plan(ctx.LoadMods()).ContainsKey("winmm.dll"), "without the Mod Loader the mod needs its ASI loader");
+
+        var real = s.InstallMod("Real Proxy", ("winmm.dll", 100));
+        Assert.Eq(Deployer.LiberioBlockers(Deployer.Plan([.. effective, real], options: ctx.LoaderOptions)).Single().ModName, real.DisplayName, "another winmm.dll is named");
+    }
+
+    public static void OutfitFramework()
+    {
+        using var s = new Sandbox();
+        var ctx = new ManagerContext(s.Manager);
+        FakeLoader(s, ctx);
+        var opening = s.InstallMod("Opening", ("asset/mr/PM05_00.webm", 300));
+        var other = s.InstallMod("Other", ("asset/mr/PM99_99.webm", 310));
+        var framework = s.InstallMod("Outfit Framework", ("plugins/outfit_framework.dll", 50), ("aot3mods/mods/outfit-framework/parts.json", 5));
+        var pack = s.InstallMod("Shifter Outfit", ("aot3mods/outfits/titan-shifter/titan_shifter.pack", 60));
+        var order = Path.Combine(s.Game, "aot3mods", "files", "filemods.txt");
+        List<Mod> Tick(params Mod[] mods)
+        {
+            ctx.SaveList(new[] { opening, other, framework, pack }.OrderBy(m => Array.IndexOf(mods, m) is var i and >= 0 ? i : 99).Select(m => (m.Id, mods.Contains(m))));
+            return ctx.WithModLoader(ctx.LoadMods().Where(m => ctx.EnabledIds().Contains(m.Id)).ToList());
+        }
+        string Lines() => string.Join("|", File.ReadAllLines(order).Where(l => l.Length > 0 && !l.StartsWith('#')));
+
+        var mods = Tick(opening, framework, pack);
+        Assert.True(ctx.CreateDeployer().Apply(mods).Success, "apply");
+        // The builder makes its file mod while the game runs, and puts its lines in (a new file renamed over the old one)
+        Sandbox.Write(s.Game, "aot3mods/files/Outfit Framework A/asset/fdata/release/root.rdb", 70, "built");
+        var text = File.ReadAllText(order) + "Outfit Framework A : 1\r\nOutfit Framework B : 0\r\n";
+        File.Delete(order);
+        File.WriteAllText(order, text);
+        Assert.True(!ctx.HasPendingChanges(ctx.WithModLoader(mods.Where(m => m.Folder.StartsWith(s.Mods)).ToList())), "the builder's lines are no pending change");
+        var rep = ctx.CreateDeployer().Apply(mods);
+        Assert.True(rep.Success && rep.Blocked.Count == 0 && File.ReadAllText(order) == text, "and no change outside the manager");
+
+        // A new list: the manager's lines change, the builder's stay
+        rep = ctx.CreateDeployer().Apply(Tick(opening, other, framework, pack));
+        Assert.True(rep.Success && rep.Blocked.Count == 0, "apply the new list");
+        Assert.Eq(Lines(), "Other : 1|Opening : 1|Outfit Framework A : 1|Outfit Framework B : 0", "builder's lines kept");
+
+        // Framework unticked: what it built is not served without its plugin, and comes back as it was
+        Assert.True(ctx.CreateDeployer().Apply(Tick(opening)).Success, "without the framework");
+        Assert.True(Lines().StartsWith("Opening : 1|Outfit Framework A : 0 #"), "its file mod is off: " + Lines());
+        Assert.True(ctx.CreateDeployer().Apply(Tick(opening, framework, pack)).Success, "framework back");
+        Assert.Eq(Lines(), "Opening : 1|Outfit Framework A : 1|Outfit Framework B : 0", "switched on again");
+
+        // A mod with its own root.rdb: named as a clash and served like any other file mod
+        var titan = s.InstallMod("Titan Model", ("asset/fdata/release/root.rdb", 80), ("asset/fdata/release/0xfffffff1.fdata", 90));
+        Assert.Eq(KnownMods.IndexModsUnderOutfitFramework([opening, framework, pack, titan]).Single().Id, titan.Id, "clash named");
+        Assert.Eq(KnownMods.IndexModsUnderOutfitFramework([opening, titan]).Count, 0, "no framework, no clash");
+        Assert.True(Deployer.Plan(ctx.WithModLoader([titan, opening, framework, pack]), options: ctx.LoaderOptions).ContainsKey("aot3mods/files/Titan Model/asset/fdata/release/root.rdb"), "the game folder stays as it is");
+        // Experimental (settings.json): it goes into the game folder, where the builder reads the index it builds on
+        ctx.Settings.OutfitsOnIndexMods = true;
+        long Index() => new FileInfo(Path.Combine(s.Game, "asset", "fdata", "release", "root.rdb")).Length;
+        var built = Path.Combine(s.Game, "aot3mods", "files", "Outfit Framework A");
+        ctx.SaveList([(titan.Id, true), (opening.Id, true), (framework.Id, true), (pack.Id, true)]);
+        mods = ctx.WithModLoader(ctx.LoadMods().Where(m => ctx.EnabledIds().Contains(m.Id)).ToList());
+        Assert.True(ctx.CreateDeployer().Apply(mods).Success, "apply with the titan");
+        Assert.True(Index() == 80 && File.Exists(Path.Combine(s.Game, "asset", "fdata", "release", "0xfffffff1.fdata")), "its index and container are the game's");
+        Assert.True(!Directory.Exists(built) && Lines().StartsWith("Opening : 1|"), "outfits built on the old index are gone, the rest is still served");
+
+        // The builder's new folder stays while nothing about the index changes, and goes with the titan
+        Sandbox.Write(s.Game, "aot3mods/files/Outfit Framework A/asset/fdata/release/root.rdb", 70, "built again");
+        Assert.True(ctx.CreateDeployer().Apply(mods).Success && Directory.Exists(built), "same list: kept");
+        Assert.True(ctx.CreateDeployer().Apply(Tick(opening, framework, pack)).Success, "titan out");
+        Assert.True(Index() == 4000 && !Directory.Exists(built), "the game's own index is back, outfits are built again from it");
+        // Without the framework it is a file mod like any other
+        var alone = Deployer.Plan(ctx.WithModLoader([titan, opening]), options: ctx.LoaderOptions);
+        Assert.True(alone.ContainsKey("aot3mods/files/Titan Model/asset/fdata/release/root.rdb"), "served without the framework");
     }
 
     public static void Crashes()
@@ -613,6 +739,8 @@ static class Tests
         File.WriteAllBytes(Path.Combine(dumps, "crash_2026_12_19_02_26_32.dmp"), ms.ToArray());
 
         var crashes = CrashReports.Read(s.Game, local);
+        File.WriteAllText(Path.Combine(records, "crash-20261227-013740-21240.txt"), "Liberio crash record\ntime: 2026-12-27 01:37:40\nexception: access violation (c0000005) at 0000000000000000\n");
+        Assert.True(CrashReports.Read(s.Game, local).First() is { Module: null, Culprit: null, Exception: "access violation" }, "a jump to a bad address");
         var lib = crashes.Single(c => c.Source == "Liberio");
         Assert.True(lib.Culprit == "Titan Shift.dll" && lib.Offset == "1d2b1" && lib.LastStep == "the Paths are loaded", "Liberio record: in Titan Shift");
         Assert.Eq(string.Join(",", lib.StackModules), "Liberio.Aot3.Gameplay.dll", "Liberio on the stack, the game left out");

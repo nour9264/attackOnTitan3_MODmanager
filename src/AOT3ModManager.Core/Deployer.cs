@@ -10,7 +10,7 @@ public sealed class Conflict
 }
 
 /// <summary>How the files go in while the AOT3 Mod Loader is among the mods (both off = the way before Mod Loader 1.0.25).</summary>
-public sealed record LoaderOptions(bool FileMods = false, bool LiberioMode = false)
+public sealed record LoaderOptions(bool FileMods = false, bool LiberioMode = false, bool OutfitsOnIndexMods = false)
 {
     public static readonly LoaderOptions Classic = new();
 }
@@ -92,10 +92,15 @@ public sealed class Deployer
     }
 
     public const string FileModsDir = "aot3mods/files";
+    /// <summary>The game's own file index: which file is where in which .fdata.</summary>
+    public const string GameIndexFile = "asset/fdata/release/root.rdb";
     /// <summary>Second name of the Mod Loader that the game loads and Project Liberio does not look at (Liberio mode).</summary>
     public const string LiberioEntry = "XAudio2_9.dll";
 
-    /// <summary>The file names Project Liberio 1.2.7 refuses beside AOT3.exe (Mod Loader's liberio_mode.py, PROXY_NAMES).</summary>
+    /// <summary>
+    /// The file names Project Liberio looks for beside AOT3.exe (Mod Loader's liberio_mode.py, PROXY_NAMES, 1.2.7 to 2.0.1). With
+    /// one of them there it refuses to start (up to 1.2.9) or starts the game without any mod (since 1.2.10).
+    /// </summary>
     public static readonly string[] LiberioProxyNames =
     [
         "dinput8.dll", "dinput.dll", "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "dxgi.dll", "ddraw.dll", "dsound.dll",
@@ -159,6 +164,9 @@ public sealed class Deployer
         var providers = new Dictionary<string, List<Mod>>(RelPath.Comparer);
         var winners = new Dictionary<string, Mod>(RelPath.Comparer);
         var loader = enabledTopFirst.FirstOrDefault(m => m.IsModLoader);
+        var intoGame = options.FileMods && options.OutfitsOnIndexMods && loader != null ? KnownMods.IndexModsUnderOutfitFramework(enabledTopFirst) : [];
+        foreach (var m in intoGame)
+            notes?.Add($"'{m.DisplayName}' goes into the game folder itself (the originals are backed up), so that Outfit Framework builds its outfits on top of it. Start the game twice after this change.");
 
         for (var i = enabledTopFirst.Count - 1; i >= 0; i--)
         {
@@ -168,10 +176,10 @@ public sealed class Deployer
             {
                 var target = rel;
                 string? changes = null;
-                // The Mod Loader loads scripts\*.asi itself; a second ASI loader (version.dll) would load every .asi twice.
-                if (other && rel.Equals(AsiLoader, RelPath.Comparison))
+                // The Mod Loader loads scripts\*.asi itself; a second ASI loader (version.dll, winmm.dll) would load every .asi twice.
+                if (other && AsiLoaders.Is(rel, src))
                 {
-                    notes?.Add($"'{mod.DisplayName}': version.dll (an ASI loader) is skipped because '{loader!.DisplayName}' already loads .asi files.");
+                    notes?.Add($"'{mod.DisplayName}': {rel} (an ASI loader) is skipped because '{loader!.DisplayName}' already loads .asi files.");
                     continue;
                 }
                 // Liberio mode: the Mod Loader runs as the game's XAudio2_9.dll, a name Project Liberio does not look at.
@@ -192,7 +200,7 @@ public sealed class Deployer
                     target = "plugins/asi/" + RelPath.FileName(rel);
                 }
                 // File mods: the Mod Loader serves asset\ files from aot3mods\files\<mod> while the game runs; the game's own stay as they are.
-                else if (other && options.FileMods && RelPath.IsUnder(rel, "asset"))
+                else if (other && options.FileMods && RelPath.IsUnder(rel, "asset") && !intoGame.Contains(mod))
                 {
                     target = $"{FileModsDir}/{FileModName(mod)}/{rel}";
                     // Two copies of one archive are merged entry by entry by the Mod Loader, so only whole files conflict.
@@ -255,6 +263,13 @@ public sealed class Deployer
             // A file the player edited that now goes to another place (Liberio mode moves an .asi's .ini) takes the edit along.
             var carried = new Dictionary<(string ModId, string Source), byte[]>();
 
+            // filemods.txt also holds lines of mods that build their own file mod: they go along into every new version of it.
+            var liveOrder = File.Exists(Full(FileModsOrder.Rel)) ? File.ReadAllText(Full(FileModsOrder.Rel)) : null;
+            var managedFileMods = manifest.Entries.Select(e => e.Rel).Where(r => RelPath.IsUnder(r, FileModsDir))
+                .Select(r => r[(FileModsDir.Length + 1)..]).Where(r => r.Contains('/')).Select(r => r.Split('/')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            DropBuiltOutfits(manifest, desired, report);
+
             // Phase 1: take out what is no longer wanted (or wanted from a different source).
             foreach (var e in manifest.Entries.ToList())
             {
@@ -270,7 +285,7 @@ public sealed class Deployer
                 if (keep && intact) { report.Unchanged++; continue; }
 
                 // A player-editable file the player changed stays as it is while its mod stays on, also across mod updates.
-                if (wanted && intact && want.Mod.Id.Equals(e.ModId, RelPath.Comparison) && EditedByPlayer(e))
+                if (wanted && intact && want.Mod.Id.Equals(e.ModId, RelPath.Comparison) && EditedByPlayer(e) && !IsFileModsOrder(e.Rel))
                 {
                     var (size, mtime) = FileOps.Stamp(want.Source);
                     (e.Source, e.SourceSize, e.SourceMtime) = (want.Source, size, mtime);
@@ -304,7 +319,8 @@ public sealed class Deployer
                     continue;
                 }
                 var edit = carried.GetValueOrDefault((mod.Id.ToLowerInvariant(), Path.GetFullPath(src).ToLowerInvariant()));
-                Deploy(manifest, baseline, rel, mod, src, edit);
+                Deploy(manifest, baseline, rel, mod, src,
+                    IsFileModsOrder(rel) ? System.Text.Encoding.UTF8.GetBytes(FileModsOrder.Merge(File.ReadAllText(src), liveOrder, managedFileMods)) : edit);
                 if (edit != null) report.Notes.Add($"Your edited settings went along to '{rel}'.");
                 report.Deployed++;
             }
@@ -440,7 +456,7 @@ public sealed class Deployer
             throw new IOException($"A backup of '{rel}' already exists but the manifest does not list it. Stopping so nothing gets lost. Check: {backup}");
 
         // Fingerprint the original before it moves (once). Done before the journal: it changes no file.
-        if (hadOriginal && !baseline.Files.ContainsKey(rel))
+        if (hadOriginal && !baseline.Files.ContainsKey(rel) && !IsFileModsOrder(rel))
         {
             _log($"Fingerprinting original {rel}");
             var (size, _) = FileOps.Stamp(target);
@@ -541,10 +557,32 @@ public sealed class Deployer
     {
         var path = Full(e.Rel);
         if (!File.Exists(path)) return false;
-        if (e.Editable) return true; // players are meant to change it
+        if (e.Editable || IsFileModsOrder(e.Rel)) return true; // players (and mods, for filemods.txt) are meant to change it
         var (size, mtime) = FileOps.Stamp(path);
         return size == e.DeployedSize && mtime == e.DeployedMtime;
     }
+
+    /// <summary>
+    /// The outfits Outfit Framework built carry a copy of the game's index as it was then. When the index in the game folder changes
+    /// (a mod with its own root.rdb goes in or out), the next game start would still use the old copy, which points at files that
+    /// are gone. The builder makes the folder again by itself at that start.
+    /// </summary>
+    private void DropBuiltOutfits(Manifest manifest, Dictionary<string, (Mod Mod, string Source)> desired, ApplyReport report)
+    {
+        var now = manifest.Find(GameIndexFile);
+        var changes = desired.TryGetValue(GameIndexFile, out var want) ? now == null || !SameSource(now, want.Mod, want.Source) : now != null;
+        var files = Full(FileModsDir);
+        if (!changes || !Directory.Exists(files)) return;
+        foreach (var name in KnownMods.OutfitFrameworkBuilds)
+        {
+            var dir = Path.Combine(files, name);
+            if (!Directory.Exists(dir) || (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+            Directory.Delete(dir, true);
+            report.Notes.Add($"The game's file index changes: '{name}' (outfits built from the old one) was removed. Outfit Framework builds it again at the next game start; start the game twice.");
+        }
+    }
+
+    private static bool IsFileModsOrder(string rel) => rel.Equals(FileModsOrder.Rel, RelPath.Comparison);
 
     private bool EditedByPlayer(ManifestEntry e)
     {

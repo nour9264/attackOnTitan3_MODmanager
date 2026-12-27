@@ -6,7 +6,8 @@ namespace AOT3ModManager.Core;
 /// Project Liberio (the Liberio Edition launcher, not on Nexus), found through its own settings: the manager needs no path.
 /// %LOCALAPPDATA%\LiberioLauncher\editions.json says where it is installed and which game folder its A.O.T. 3 edition uses,
 /// and the edition starts from &lt;install&gt;\Games\aot3\A.O.T. 3 - Liberio Edition.exe. Liberio runs its own changes from its
-/// own folder; it only reads the game folder, and refuses to start when it sees another mod loader there.
+/// own folder; it only reads the game folder. When it sees another mod loader there it refuses to start (up to 1.2.9), or
+/// starts the game without it on purpose (since 1.2.10): the mods are simply not there.
 /// </summary>
 public sealed class LiberioInstall
 {
@@ -15,12 +16,16 @@ public sealed class LiberioInstall
     public bool Enabled { get; init; }
     public string? Version { get; init; }
     public string? EditionVersion { get; init; }
+    /// <summary>Liberio's own record (install.json) says its A.O.T. 3 edition is installed.</summary>
+    public bool EditionRegistered { get; init; }
 
     public string EditionExe => Path.Combine(InstallRoot, "Games", "aot3", "A.O.T. 3 - Liberio Edition.exe");
     /// <summary>Liberio itself, where its editions are installed, updated and removed.</summary>
     public string LauncherExe => Path.Combine(InstallRoot, "Liberio.exe");
     /// <summary>The A.O.T. 3 edition is installed in Liberio (it can be removed there while Liberio stays).</summary>
     public bool EditionInstalled => File.Exists(EditionExe);
+    /// <summary>Installed as far as Liberio knows, but the exe is gone: something else removed it, usually an antivirus.</summary>
+    public bool EditionRemoved => EditionRegistered && !EditionInstalled;
     public bool CanStart => EditionInstalled || File.Exists(LauncherExe);
     /// <summary>What starts the game: the edition, or Liberio itself when the edition is not installed yet.</summary>
     public string StartExe => EditionInstalled ? EditionExe : LauncherExe;
@@ -48,6 +53,7 @@ public sealed class LiberioInstall
                 enabled = ModLoaderStatus.Bool(aot3, "Enabled");
             }
             string? version = null, edition = null;
+            var registered = false;
             var installJson = Path.Combine(install, "install.json");
             if (File.Exists(installJson))
             {
@@ -55,8 +61,10 @@ public sealed class LiberioInstall
                 version = ModLoaderStatus.Str(inst.RootElement, "Version");
                 if (inst.RootElement.TryGetProperty("Releases", out var rel) && rel.ValueKind == JsonValueKind.Object && rel.TryGetProperty("aot3", out var r))
                     edition = ModLoaderStatus.Str(r, "Version");
+                registered = inst.RootElement.TryGetProperty("Editions", out var editions) && editions.ValueKind == JsonValueKind.Array &&
+                             editions.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && e.GetString() == "aot3");
             }
-            return new LiberioInstall { InstallRoot = install, GameDirectory = game, Enabled = enabled, Version = version, EditionVersion = edition };
+            return new LiberioInstall { InstallRoot = install, GameDirectory = game, Enabled = enabled, Version = version, EditionVersion = edition, EditionRegistered = registered };
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {

@@ -82,7 +82,9 @@ public static class CrashReports
             else if (line.StartsWith("last steps")) inSteps = true;
             else if (inSteps && line.Trim().Length > 0 && !line.StartsWith("continued")) step = Regex.Replace(line.Trim(), @"^\d+\s+", "");
         }
-        if (module == null) return null;
+        // A jump to a bad address is in no file ("exception: access violation (c0000005) at 0000000000000000").
+        if (module == null) what = lines.FirstOrDefault(l => l.StartsWith("exception:"))?[10..].Split(" (", 2)[0].Trim();
+        if (what == null) return null;
         return new CrashReport
         {
             Time = time ?? System.IO.File.GetLastWriteTime(path),

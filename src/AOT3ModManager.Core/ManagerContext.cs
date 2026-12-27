@@ -30,6 +30,11 @@ public sealed class Settings
     public bool ServeFileMods { get; set; } = true;
     /// <summary>The Mod Loader runs as XAudio2_9.dll and .asi files go to plugins\asi, so that Project Liberio starts.</summary>
     public bool LiberioMode { get; set; }
+    /// <summary>
+    /// Experimental, only in settings.json: a mod with its own root.rdb goes into the game folder so that Outfit Framework builds
+    /// its outfits on top of it. Off: the one time it ran, the game closed while loading, cause unknown (2026-12-27).
+    /// </summary>
+    public bool OutfitsOnIndexMods { get; set; }
 }
 
 public interface IArchiveExtractor
@@ -201,7 +206,7 @@ public sealed class ManagerContext
     }
 
     /// <summary>How the files go in while the Mod Loader is applied (Settings: file mods, Liberio mode).</summary>
-    public LoaderOptions LoaderOptions => new(Settings.ServeFileMods, Settings.LiberioMode);
+    public LoaderOptions LoaderOptions => new(Settings.ServeFileMods, Settings.LiberioMode, Settings.OutfitsOnIndexMods);
 
     /// <summary>
     /// The file mods of the ticked mods under aot3mods\files, in the order filemods.txt wants them: lowest priority first,
@@ -210,9 +215,10 @@ public sealed class ManagerContext
     public List<string> FileModOrder(IReadOnlyList<Mod> enabledTopFirst)
     {
         var names = new List<string>();
+        var intoGame = Settings.OutfitsOnIndexMods ? KnownMods.IndexModsUnderOutfitFramework(enabledTopFirst) : [];
         foreach (var mod in enabledTopFirst.Reverse().Where(m => !m.IsModLoader))
         {
-            if (Settings.ServeFileMods && mod.Files.Keys.Any(f => RelPath.IsUnder(f, "asset"))) names.Add(Deployer.FileModName(mod));
+            if (Settings.ServeFileMods && !intoGame.Contains(mod) && mod.Files.Keys.Any(f => RelPath.IsUnder(f, "asset"))) names.Add(Deployer.FileModName(mod));
             // Mods made for the loader ship aot3mods\files\<their name>\asset\... themselves.
             names.AddRange(mod.Files.Keys.Where(f => RelPath.IsUnder(f, Deployer.FileModsDir))
                 .Select(f => f[(Deployer.FileModsDir.Length + 1)..]).Where(r => r.Contains('/')).Select(r => r.Split('/')[0]));
@@ -223,14 +229,21 @@ public sealed class ManagerContext
     /// <summary>
     /// aot3mods\files\filemods.txt in the manager's order, deployed like a mod file so Restore Vanilla removes it. Written once
     /// per order into _system\_generated (a new name for each order, so a hard-linked copy in the game is never written through).
+    /// Lines other mods put into the game's copy are kept when it goes in (<see cref="FileModsOrder"/>). The file mod Outfit
+    /// Framework builds in the game stays there when the mod is unticked, and would be served without its plugin: switched off.
     /// </summary>
     private Mod? FileModsOrderMod(IReadOnlyList<Mod> enabledTopFirst)
     {
         var names = FileModOrder(enabledTopFirst);
-        if (names.Count == 0) return null;
+        var framework = enabledTopFirst.Any(KnownMods.IsOutfitFramework);
+        var built = GamePath is { } g && Directory.Exists(RelPath.ToFull(g, Deployer.FileModsDir)) && !framework
+            ? Directory.EnumerateDirectories(RelPath.ToFull(g, Deployer.FileModsDir), KnownMods.OutfitFrameworkFolders).Select(d => Path.GetFileName(d))
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList()
+            : [];
+        if (names.Count == 0 && built.Count == 0 && !framework) return null;
         var text = "# Written by AOT3 Mod Manager from its mods list. A mod lower here wins (the top of the manager's list).\r\n" +
-                   "# Change the order in the manager: it writes this file again with every Apply.\r\n" +
-                   string.Concat(names.Select(n => $"{n} : 1\r\n"));
+                   "# Change the order in the manager: it writes this file again when the list changes.\r\n" +
+                   string.Concat(names.Select(FileModsOrder.On).Concat(built.Select(FileModsOrder.Off)).Select(l => l + "\r\n"));
         var dir = Path.Combine(SystemDir, "_generated");
         var file = Path.Combine(dir, $"filemods-{FileOps.Md5Text(text)[..8]}.txt");
         if (!File.Exists(file) || File.ReadAllText(file) != text)
@@ -244,7 +257,7 @@ public sealed class ManagerContext
         foreach (var old in Directory.EnumerateFiles(dir, "filemods-*.txt").Where(f => f != file && !inGame.Contains(f)))
             FileOps.DeleteFile(old);
         var mod = new Mod { Id = "Mod Loader file mods order", Folder = dir, Meta = new ModMeta { Name = "Mod Loader file mods order" } };
-        mod.Files[Deployer.FileModsDir + "/filemods.txt"] = file;
+        mod.Files[FileModsOrder.Rel] = file;
         return mod;
     }
 

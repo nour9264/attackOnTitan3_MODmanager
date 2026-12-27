@@ -55,6 +55,10 @@ src/AOT3ModManager.Core/   all logic, no UI (net10.0)
     Hotkeys.cs             every key of the mods, from hotkeys.json, .ini files and mod pages (Keys tab)
     Liberio.cs             finds Project Liberio through its own settings (Liberio Mode, Apply & Launch Liberio)
     Presets.cs             named setups of the mods list
+    AsiLoaders.cs          the ASI loaders mods bring along, under any name (left out next to the Mod Loader)
+    FileModsOrder.cs       filemods.txt: the manager's lines, with the lines of other mods kept
+    CrashReports.cs        Liberio's crash records and the Mod Loader's minidumps
+    LaunchProblem.cs       antivirus blocks in plain words;  Rtss.cs  RivaTuner next to Liberio
     ModConfig.cs           mods' .ini settings files: finding them, editing them in place
     KnownMods.cs           what mod pages say (notes, requirements, described settings)
     NexusClient.cs         names, versions, requirements from the public Nexus API

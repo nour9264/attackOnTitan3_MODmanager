@@ -65,6 +65,13 @@ do not load twice. The Mod Loader tab: turn it off, update it, or remove it.
 - Liberio Mode: Project Liberio refuses to start next to a dinput8.dll or an .asi file. With Liberio
   Mode on, Apply puts the Mod Loader in as XAudio2_9.dll, other mods' dinput8.dll into plugins and
   .asi files into plugins\asi. Mods whose .asi must sit next to AOT3.exe are named as blockers.
+- An ASI loader that a mod brings along (version.dll, winmm.dll ...) is left out next to the Mod Loader,
+  which loads .asi files itself.
+- RivaTuner (MSI Afterburner's display) switches Liberio's overlay off: the character menu opens without its
+  characters. The manager says so before it starts Liberio; close RivaTuner, or exclude AOT3.exe in it.
+- When the antivirus stops the game or Liberio, a message says which file and what to do.
+- Outfit Framework: its own lines in filemods.txt are kept. A mod with its own root.rdb cannot be on at the
+  same time; the manager says which one.
 - The Mod Loader tab shows every plugin the loader found at the last game start (running, off,
   failed, crashed), the file mods it served, crash dumps, and a few of its own settings.
 - Mods that need other mods (Menu Creation and AI Companions need the Mod Loader) are flagged when

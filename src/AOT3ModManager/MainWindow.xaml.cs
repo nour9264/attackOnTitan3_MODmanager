@@ -293,6 +293,8 @@ public partial class MainWindow : Window
         var missing = Requirements.Missing(enabledMods, InstalledMods());
         var servedByLoader = enabledMods.Any(m => m.IsModLoader) && _ctx.Settings.ServeFileMods;
         var performance = EnabledMods().Where(KnownMods.IsPerformanceMod).ToList();
+        var intoGame = servedByLoader && _ctx.Settings.OutfitsOnIndexMods ? KnownMods.IndexModsUnderOutfitFramework(EnabledMods()) : [];
+        var outfitClashes = _ctx.Settings.OutfitsOnIndexMods ? [] : KnownMods.IndexModsUnderOutfitFramework(EnabledMods());
         _crashes = ReadCrashes();
         var manifestNow = _ctx.Store.LoadManifest();
         var recentCrashes = _crashes.Where(c => c.Culprit != null && c.Time > DateTime.Now.AddDays(-7)).ToList();
@@ -329,10 +331,16 @@ public partial class MainWindow : Window
             if (recentCrashes.Where(c => ModOf(c.Culprit!, manifestNow) == row.Mod).ToList() is { Count: > 0 } crashed)
                 notes.Insert(0, $"✗ Crashed the game {crashed.Count} time(s), newest {crashed[0].Time:dd MMM HH:mm}" +
                                 (crashed.All(c => c.Source == "Liberio") ? " with Liberio" : "") + " (Mod Loader tab > Crashes)");
+            if (outfitClashes.Contains(row.Mod))
+                notes.Insert(0, "⚠ Does not work together with Outfit Framework (both bring their own root.rdb): untick one of them");
+            if (intoGame.Contains(row.Mod))
+                notes.Add("in the game folder itself, so that Outfit Framework builds on top of it (originals backed up)");
+            if (row.Enabled && _ctx.Settings.LiberioMode && KnownMods.IsOutfitFramework(row.Mod))
+                notes.Add("ℹ With Liberio: the outfits Liberio itself adds are not there (both change the same lists)");
             if (row.Enabled && performance.Count > 1 && performance.Contains(row.Mod))
                 notes.Insert(0, "⚠ Keep one: " + string.Join(", ", performance.Where(m => m != row.Mod).Select(m => $"'{m.DisplayName}'")) +
                                 " change the same part of the game (stutter or crashes together)");
-            if (row.Enabled && servedByLoader && row.Mod.Files.Keys.Any(f => RelPath.IsUnder(f, "asset")))
+            if (row.Enabled && servedByLoader && !intoGame.Contains(row.Mod) && row.Mod.Files.Keys.Any(f => RelPath.IsUnder(f, "asset")))
                 notes.Add("served by the Mod Loader (game files untouched)");
             if (row.Enabled)
             {
@@ -362,7 +370,7 @@ public partial class MainWindow : Window
             else
                 SetStatus($"●  {enabledMods.Count} mod(s) applied — {applied} file(s) in the game come from mods.", "StatusApplied");
 
-            foreach (var clash in new[] { ProxyClashText(conflicts), HookClashText(), LiberioClashText(planned) }.OfType<string>())
+            foreach (var clash in new[] { ProxyClashText(conflicts), HookClashText(), OutfitClashText(), LiberioClashText(planned) }.OfType<string>())
             {
                 StatusText.Text += "\n⚠  " + clash;
                 StatusBorder.SetResourceReference(Border.BackgroundProperty, "StatusPending");
@@ -484,17 +492,17 @@ public partial class MainWindow : Window
         }
         FileModsInfo.Text = string.Join("\n", lines);
 
-        // Liberio: what it would still refuse once the list is applied.
+        // Liberio: what would still make it leave the mods out once the list is applied.
         lines = [];
         var blockers = Deployer.LiberioBlockers(planned);
         if (!_ctx.Settings.LiberioMode)
         {
-            lines.Add(blockers.Count == 0 ? "Off. Nothing in the planned game folder keeps Liberio from starting." : "Off. Liberio refuses to start while the Mod Loader is dinput8.dll.");
+            lines.Add(blockers.Count == 0 ? "Off. Nothing in the planned game folder keeps Liberio from starting." : "Off. With the Mod Loader as dinput8.dll, Liberio starts the game without your mods (before Liberio 1.2.10: not at all).");
         }
         else
         {
             if (!applies) lines.Add("⚠ Needs the Mod Loader: Liberio Mode only changes where the Mod Loader's files go.");
-            lines.Add(blockers.Count == 0 ? "✓ Liberio has nothing to refuse after Apply." : $"✗ Liberio will still refuse {blockers.Count} file(s):");
+            lines.Add(blockers.Count == 0 ? "✓ After Apply your mods load together with Liberio." : $"✗ With {blockers.Count} file(s) Liberio leaves all your mods out:");
             foreach (var b in blockers.Take(6)) lines.Add($"  • {b.Rel} from '{b.ModName}': {b.Reason}. Untick it to use Liberio.");
             if (status?.LiberioEntry == true) lines.Add("✓ Last game start: the game loaded the Mod Loader as XAudio2_9.dll.");
             else if (status != null && entry?.Rel.Equals(Deployer.LiberioEntry, StringComparison.OrdinalIgnoreCase) == true)
@@ -512,7 +520,9 @@ public partial class MainWindow : Window
         LiberioStartButton.Visibility = liberioOn && liberio is { CanStart: true } ? Visibility.Visible : Visibility.Collapsed;
         LiberioFoundText.Text = liberio == null
             ? "Project Liberio is not installed on this PC (the manager looks for %LOCALAPPDATA%\\LiberioLauncher). You do not need to give it a path."
-            : $"Found Project Liberio {liberio.Version}" + (liberio.EditionInstalled ? $" (A.O.T. 3 Edition {liberio.EditionVersion})" : " (its A.O.T. 3 Edition is not installed: install it in Liberio)") +
+            : $"Found Project Liberio {liberio.Version}" + (liberio.EditionInstalled ? $" (A.O.T. 3 Edition {liberio.EditionVersion})" : 
+                  liberio.EditionRemoved ? " (its A.O.T. 3 Edition is installed but the exe is gone: most likely your antivirus took it away)"
+                  : " (its A.O.T. 3 Edition is not installed: install it in Liberio)") +
               $" in {liberio.InstallRoot}. The manager finds it by itself, no path needed. " +
               (liberio.Uses(game) ? "✓ It is set to this game folder."
                   : liberio.GameDirectory == null ? "! It has no game folder yet: choose the game folder in Liberio."
@@ -556,8 +566,10 @@ public partial class MainWindow : Window
             checks.Add(CheckRow.Bad($"{need.Mod.DisplayName} needs {need.Needs.Name} ({(need.Installed ? "tick it" : "not installed")})."));
         if (ProxyClashText(conflicts) != null) checks.Add(CheckRow.Bad("Several dinput8.dll mods without the Mod Loader: only the top one runs."));
         if (HookClashText() != null) checks.Add(CheckRow.Bad("AOT3 Hook and Titan Shift together crash the game."));
-        if (liberioOn) checks.Add(blockers.Count == 0 ? CheckRow.Ok("Liberio Mode: Liberio can start.") : CheckRow.Bad($"Liberio Mode: {blockers.Count} file(s) still make Liberio refuse."));
-        else if (liberio != null) checks.Add(CheckRow.Info("Liberio Mode is off: start the game from Steam, Liberio would refuse."));
+        if (OutfitClashText() is { } outfitClash) checks.Add(CheckRow.Bad(outfitClash));
+        if (liberioOn) checks.Add(blockers.Count == 0 ? CheckRow.Ok("Liberio Mode: your mods load together with Liberio.") : CheckRow.Bad($"Liberio Mode: {blockers.Count} file(s) make Liberio leave all your mods out."));
+        if (liberioOn && Rtss.HooksGame()) checks.Add(CheckRow.Warn("RivaTuner (RTSS) is running: Liberio's character menu will open without its characters. Close it, or exclude AOT3.exe in it."));
+        if (!liberioOn && liberio != null) checks.Add(CheckRow.Info("Liberio Mode is off: start the game from Steam. Liberio would start it without your mods."));
         var keyClashes = UpdateKeysTab(manifest);
         checks.Add(keyClashes == 0 ? CheckRow.Ok("No two mods use the same key.") : CheckRow.Warn($"{keyClashes} key(s) are used twice: see the Keys tab."));
         LoaderChecklist.ItemsSource = checks;
@@ -667,11 +679,12 @@ public partial class MainWindow : Window
     private void LiberioCrashFolder_Click(object sender, RoutedEventArgs e) =>
         OpenInExplorer(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiberioLauncher", "Games", "aot3"));
 
-    /// <summary>Liberio mode is on but something in the planned game folder still makes Liberio refuse. Null when fine.</summary>
+    /// <summary>Liberio mode is on but something in the planned game folder still makes Liberio leave the mods out. Null when fine.</summary>
     private string? LiberioClashText(Dictionary<string, (Mod Mod, string Source)> planned)
     {
         if (!_ctx.Settings.LiberioMode || Deployer.LiberioBlockers(planned) is not { Count: > 0 } blockers) return null;
-        return $"Liberio Mode: Project Liberio will still refuse to start because of {string.Join(", ", blockers.Select(b => $"{b.Rel} ('{b.ModName}')"))}.";
+        return $"Liberio Mode: Project Liberio will start the game without any of your mods (older versions refuse to start) because of " +
+               $"{string.Join(", ", blockers.Select(b => $"{b.Rel} ('{b.ModName}')"))}. Untick it to play the others with Liberio.";
     }
 
     private void ServeFileMods_Click(object sender, RoutedEventArgs e)
@@ -693,7 +706,7 @@ public partial class MainWindow : Window
         var answer = MessageBox.Show(this, on
                 ? "Turn Liberio Mode ON?\n\nThe manager applies your mods at once: the Mod Loader goes in as XAudio2_9.dll, other mods' dinput8.dll into plugins, " +
                   ".asi files into plugins\\asi. Then start the game with Liberio (not Steam).\n\nClose the game and Liberio first."
-                : "Turn Liberio Mode OFF?\n\nThe manager applies your mods at once with the Mod Loader as dinput8.dll again. Then start the game from Steam (Liberio refuses).",
+                : "Turn Liberio Mode OFF?\n\nThe manager applies your mods at once with the Mod Loader as dinput8.dll again. Then start the game from Steam (Liberio would start it without your mods).",
             "Liberio Mode", MessageBoxButton.OKCancel, MessageBoxImage.Question);
         if (answer != MessageBoxResult.OK) return;
         _ctx.Settings.LiberioMode = on;
@@ -716,7 +729,7 @@ public partial class MainWindow : Window
             return;
         if (!_ctx.Settings.LiberioMode)
         {
-            if (MessageBox.Show(this, "Liberio refuses to start while the Mod Loader is the game's dinput8.dll.\n\nTurn Liberio Mode on? The Mod Loader then goes in " +
+            if (MessageBox.Show(this, "Liberio starts the game without your mods while the Mod Loader is the game's dinput8.dll (older versions refuse to start).\n\nTurn Liberio Mode on? The Mod Loader then goes in " +
                                       "as XAudio2_9.dll, other mods' dinput8.dll into plugins and .asi files into plugins\\asi. Turn it off on the Mod Loader tab " +
                                       "to play from Steam again.", "Apply & Launch Liberio", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
@@ -822,6 +835,13 @@ public partial class MainWindow : Window
         Log(_ctx.Settings.AlwaysLoadAot3Hook ? "AOT3 Hook will always be loaded. Press Apply." : "AOT3 Hook is loaded only for mods that need it. Press Apply.");
         UpdateStatus();
     }
+
+    /// <summary>Outfit Framework and a mod with its own root.rdb are both ticked. Null when fine.</summary>
+    private string? OutfitClashText() =>
+        !_ctx.Settings.OutfitsOnIndexMods && KnownMods.IndexModsUnderOutfitFramework(EnabledMods()) is { Count: > 0 } clashes
+            ? $"Outfit Framework and {string.Join(", ", clashes.Select(m => $"'{m.DisplayName}'"))} both bring their own root.rdb (the game's file index), and the game takes only one: " +
+              "the files the other one adds are not found. Untick one of them."
+            : null;
 
     /// <summary>AOT3 Hook is on (a mod needs it, or Settings) together with Titan Shift: the game crashes. Null when fine.</summary>
     private string? HookClashText()
@@ -1610,6 +1630,10 @@ public partial class MainWindow : Window
             MessageBox.Show(this, hookClash + "\n\nApply anyway?", "These mods crash the game together",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
+        if (OutfitClashText() is { } outfitClash &&
+            MessageBox.Show(this, outfitClash + "\n\nApply anyway?", "These mods do not work together",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
         if (LiberioClashText(planned) is { } liberioClash &&
             MessageBox.Show(this, liberioClash + "\n\nApply anyway?", "Liberio Mode",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
@@ -1663,11 +1687,25 @@ public partial class MainWindow : Window
 
         if (launch && report.Blocked.Count == 0)
         {
+            var exe = Path.Combine(_ctx.GamePath, GameIndex.GameExe);
             try
             {
                 // Liberio Mode: the game is started by Liberio's A.O.T. 3 edition (Steam would start it without Liberio).
                 if (_ctx.Settings.LiberioMode && LiberioInstall.Detect() is { CanStart: true } liberio)
                 {
+                    if (liberio.EditionRemoved)
+                    {
+                        ShowAntivirus(LaunchProblem.Removed(liberio.EditionExe), liberio.EditionExe);
+                        return;
+                    }
+                    if (Rtss.HooksGame() &&
+                        MessageBox.Show(this, Rtss.WhatToDo + "\n\nYour mods are applied. Start anyway?", "RivaTuner and Liberio",
+                            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    {
+                        Log("Not started: RivaTuner is running. Close it (or exclude AOT3.exe in it), then press Apply & Launch Liberio again.");
+                        return;
+                    }
+                    exe = liberio.StartExe;
                     Process.Start(new ProcessStartInfo(liberio.StartExe) { WorkingDirectory = Path.GetDirectoryName(liberio.StartExe)!, UseShellExecute = true });
                     Log(liberio.EditionInstalled ? "Started A.O.T. 3 - Liberio Edition."
                         : "Opened Liberio: its A.O.T. 3 Edition is not installed. Install it there, then start it (or press Apply & Launch Liberio again).");
@@ -1688,8 +1726,19 @@ public partial class MainWindow : Window
             catch (Exception ex)
             {
                 Log("ERROR launching the game: " + ex.Message);
+                if (LaunchProblem.IsAntivirus(ex)) ShowAntivirus(LaunchProblem.Blocked(exe), exe);
+                else MessageBox.Show(this, $"The game did not start:\n\n{ex.Message}", "Launch", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
+    }
+
+    /// <summary>The antivirus stopped or removed what should start the game. What to do about it stays the player's decision.</summary>
+    private void ShowAntivirus(string text, string exe)
+    {
+        Log($"NOT started: the antivirus stopped or removed {exe}. Your mods are applied.");
+        if (MessageBox.Show(this, text + "\n\nOpen Windows Security now?", "Stopped by your antivirus", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try { Process.Start(new ProcessStartInfo("windowsdefender:") { UseShellExecute = true }); }
+        catch (Win32Exception) { Log("Windows Security could not be opened. Open your antivirus from the Start menu."); }
     }
 
     private async Task<ApplyReport?> RunApply(List<Mod> enabled, bool force)

@@ -126,9 +126,8 @@ public static class VanillaVerifier
     private static bool IsModLeftover(string rel) =>
         ModFolders.Any(d => rel.StartsWith(d, RelPath.Comparison)) ||
         (!rel.Contains('/') && (rel.EndsWith(".asi", RelPath.Comparison) ||
-                                rel.Equals(Deployer.DInput8, RelPath.Comparison) ||
                                 rel.Equals(Deployer.LiberioEntry, RelPath.Comparison) ||
-                                rel.Equals(Deployer.AsiLoader, RelPath.Comparison)));
+                                Deployer.LiberioProxyNames.Contains(rel, StringComparer.OrdinalIgnoreCase)));
 }
 
 /// <summary>
